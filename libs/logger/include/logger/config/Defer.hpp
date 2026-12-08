@@ -55,7 +55,10 @@ inline auto operator<<(std::ostream& os, DeferredString<S>) -> std::ostream& {
 
 template <types::StringLiteral S>
 struct DeferredStringStorage {
-  SB_DEFMT_STR_SECTION static constexpr types::StringLiteral<sizeof(S.data)> entry = S;
+  static auto data_ptr() noexcept -> const char* {
+    SB_DEFMT_STR_SECTION static constexpr types::StringLiteral<sizeof(S.data)> entry = S;
+    return entry.data;
+  }
 };
 
 #pragma pack(push, 1)
@@ -89,12 +92,15 @@ struct PacketHeader {
 
 template <types::StringLiteral domain, Level level, types::StringLiteral file, uint32_t line>
 struct LogMetadata {
-  SB_DEFMT_SECTION static constexpr MetadataEntry entry{
-      domain.data,
-      to_string(level),
-      file.data,
-      line
-  };
+  static auto entry_ptr() noexcept -> const MetadataEntry* {
+    SB_DEFMT_SECTION static constexpr MetadataEntry entry{
+        domain.data,
+        to_string(level),
+        file.data,
+        line
+    };
+    return &entry;
+  }
 };
 
 namespace detail {
@@ -128,9 +134,11 @@ namespace sb::logger::config::detail {
 template <types::StringLiteral S>
 inline void serialize_arg(std::ostream& os, DeferredString<S>) {
   write_tag(os, ArgType::DeferredStr);
-  const uint32_t str_id = (__start_sb_defmt_str != nullptr)
-                              ? static_cast<uint32_t>(DeferredStringStorage<S>::entry.data - __start_sb_defmt_str)
-                              : 0;
+  const auto start_addr = reinterpret_cast<uintptr_t>(__start_sb_defmt_str);
+  const uint32_t str_id =
+      (start_addr != 0)
+          ? static_cast<uint32_t>(reinterpret_cast<uintptr_t>(DeferredStringStorage<S>::data_ptr()) - start_addr)
+          : 0;
   os.write(reinterpret_cast<const char*>(&str_id), sizeof(str_id));
 }
 

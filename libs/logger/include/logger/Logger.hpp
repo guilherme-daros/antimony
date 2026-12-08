@@ -68,9 +68,12 @@ class Logger {
 
       if constexpr (has_defer) {
         using Meta = config::LogMetadata<domain, level_v, file_v, line_v>;
-        const uint32_t log_id = (__start_sb_defmt != nullptr)
-                                    ? static_cast<uint32_t>(&Meta::entry - __start_sb_defmt)
-                                    : 0;
+        const auto start_addr = reinterpret_cast<uintptr_t>(__start_sb_defmt);
+        const uint32_t log_id =
+            (start_addr != 0)
+                ? static_cast<uint32_t>(
+                      (reinterpret_cast<uintptr_t>(Meta::entry_ptr()) - start_addr) / sizeof(config::MetadataEntry))
+                : 0;
         std::string payload = os.str();
         const uint16_t payload_len = static_cast<uint16_t>(payload.size());
 
