@@ -25,11 +25,11 @@ jobs:
           - name: Clang 19
             cc: clang-19
             cxx: clang++-19
-            packages: clang-19 libstdc++-14-dev ninja-build
-          - name: GCC
-            cc: gcc
-            cxx: g++
-            packages: g++ ninja-build
+            packages: clang-19 g++-14 ninja-build
+          - name: GCC 14
+            cc: gcc-14
+            cxx: g++-14
+            packages: g++-14 ninja-build
 
     steps:
       - name: Checkout
@@ -82,14 +82,14 @@ jobs:
       - name: Install build & packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++ zip
+          sudo apt-get install -y g++-14 zip
 
       - name: Generate single headers & standalone decoder.cpp
         run: python3 scripts/amalgamate.py --version "${{ steps.meta.outputs.version }}"
 
       - name: Build Release Linux x86_64 decoder binary
         run: |
-          g++ -std=c++23 -O2 -DNDEBUG dist/decoder.cpp -o dist/decoder
+          g++-14 -std=c++23 -O2 -DNDEBUG dist/decoder.cpp -o dist/decoder
           strip dist/decoder
 
       - name: Pack release zip

@@ -2,6 +2,8 @@
 
 A lightweight, pure-`inline` C++23 header-only utility library collection designed for embedded Linux and systems programming.
 
+**Requirements**: C++23 compiler (**GCC >= 14** or **Clang >= 19**) with `libstdc++ >= 14` (required for `std::expected` and template ELF section placement in `sb::logger::config::Defer`).
+
 ## Libraries
 
 | Library | Single Header | Description |
