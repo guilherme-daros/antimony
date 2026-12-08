@@ -1,37 +1,99 @@
-# CMake Stuff
 cmake_minimum_required(VERSION 3.28)
-include("cmake/create_lib.cmake" PUBLIC)
-set(LIB_PROJECT_NAME playground)
+project(antimony VERSION 1.0.0 LANGUAGES CXX)
 
-# C/C++ Stuff
 set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED True)
-set(CMAKE_C_STANDARD 11)
-set(CMAKE_C_STANDARD_REQUIRED True)
-
-set(CMAKE_C_COMPILER clang)
-set(CMAKE_CXX_COMPILER clang++)
-
-# Vim Stuff
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Project Base Stuff
-project(antimony-${LIB_PROJECT_NAME}) 
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/output)
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/.bin)
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/.bin)
+find_package(Threads REQUIRED)
 
-# Submodules (The Foundation)
-add_subdirectory(extern/sb-types)
-add_subdirectory(extern/sb-meta)
-add_subdirectory(extern/sb-container)
-add_subdirectory(extern/sb-logger)
-add_subdirectory(extern/sb-event)
+set(ANTIMONY_IS_TOP_LEVEL ${PROJECT_IS_TOP_LEVEL})
+option(ANTIMONY_BUILD_TOOLS "Build Antimony CLI tools (decoder)" ${ANTIMONY_IS_TOP_LEVEL})
+option(ANTIMONY_BUILD_EXAMPLES "Build Antimony examples" ${ANTIMONY_IS_TOP_LEVEL})
+option(ANTIMONY_BUILD_TESTS "Build Antimony unit tests" ${ANTIMONY_IS_TOP_LEVEL})
+option(ANTIMONY_BUILD_AMALGAMATE_TESTS "Build tests against dist/ amalgamated headers" OFF)
 
-# Database project components
-add_subdirectory("include")
-add_subdirectory("src")
+if(ANTIMONY_IS_TOP_LEVEL)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/output")
+  set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.bin")
+  set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.bin")
+endif()
 
-if(BUILD_EXAMPLES STREQUAL "yes")
-  add_subdirectory(examples)
+# --- Header-only libraries ---
+
+# sb::types
+add_library(antimony-types INTERFACE)
+target_include_directories(antimony-types INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libs/types/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_compile_features(antimony-types INTERFACE cxx_std_23)
+target_link_libraries(antimony-types INTERFACE Threads::Threads)
+add_library(sb::types ALIAS antimony-types)
+
+# sb::meta
+add_library(antimony-meta INTERFACE)
+target_include_directories(antimony-meta INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libs/meta/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_compile_features(antimony-meta INTERFACE cxx_std_23)
+add_library(sb::meta ALIAS antimony-meta)
+
+# sb::container
+add_library(antimony-container INTERFACE)
+target_include_directories(antimony-container INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libs/container/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_compile_features(antimony-container INTERFACE cxx_std_23)
+target_link_libraries(antimony-container INTERFACE Threads::Threads)
+add_library(sb::container ALIAS antimony-container)
+
+# sb::logger
+add_library(antimony-logger INTERFACE)
+target_include_directories(antimony-logger INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libs/logger/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_compile_features(antimony-logger INTERFACE cxx_std_23)
+target_link_libraries(antimony-logger INTERFACE sb::types sb::meta sb::container)
+add_library(sb::logger ALIAS antimony-logger)
+
+# sb::event (and sb::system alias)
+add_library(antimony-event INTERFACE)
+target_include_directories(antimony-event INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libs/event/include>
+  $<INSTALL_INTERFACE:include>
+)
+target_compile_features(antimony-event INTERFACE cxx_std_23)
+target_link_libraries(antimony-event INTERFACE sb::types sb::logger)
+add_library(sb::event ALIAS antimony-event)
+add_library(sb::system ALIAS antimony-event)
+
+# Umbrella target: sb::antimony
+add_library(antimony INTERFACE)
+target_link_libraries(antimony INTERFACE sb::types sb::meta sb::container sb::logger sb::event)
+add_library(sb::antimony ALIAS antimony)
+
+# --- CLI tools ---
+if(ANTIMONY_BUILD_TOOLS)
+  add_executable(decoder libs/logger/tools/decoder.cpp)
+  target_link_libraries(decoder PRIVATE sb::logger)
+endif()
+
+# --- Examples ---
+if(ANTIMONY_BUILD_EXAMPLES)
+  add_subdirectory(libs/types/examples)
+  add_subdirectory(libs/meta/examples)
+  add_subdirectory(libs/container/examples)
+  add_subdirectory(libs/logger/examples)
+  add_subdirectory(libs/event/examples)
+endif()
+
+# --- Tests ---
+if(ANTIMONY_BUILD_TESTS OR ANTIMONY_BUILD_AMALGAMATE_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
 endif()

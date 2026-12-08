@@ -1,0 +1,81 @@
+include(FetchContent)
+FetchContent_Declare(
+  googletest
+  URL https://github.com/google/googletest/archive/refs/tags/v1.14.0.zip
+)
+set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(googletest)
+
+include(GoogleTest)
+
+if(ANTIMONY_BUILD_TESTS)
+  add_executable(sb-types-tests types/TestTypes.cpp)
+  target_link_libraries(sb-types-tests PRIVATE sb::types gtest_main)
+  gtest_discover_tests(sb-types-tests)
+
+  add_executable(sb-meta-tests meta/TestMeta.cpp)
+  target_link_libraries(sb-meta-tests PRIVATE sb::meta gtest_main)
+  gtest_discover_tests(sb-meta-tests)
+
+  add_executable(sb-container-tests container/TestContainer.cpp)
+  target_link_libraries(sb-container-tests PRIVATE sb::container gtest_main)
+  gtest_discover_tests(sb-container-tests)
+
+  add_executable(sb-logger-tests
+    logger/TestLevel.cpp
+    logger/TestOutput.cpp
+    logger/TestBuffer.cpp
+    logger/TestTiming.cpp
+    logger/TestDisable.cpp
+    logger/TestAsync.cpp
+    logger/TestDefer.cpp
+  )
+  target_link_libraries(sb-logger-tests PRIVATE sb::logger gtest_main)
+  gtest_discover_tests(sb-logger-tests)
+
+  add_executable(sb-event-tests event/TestEvent.cpp)
+  target_link_libraries(sb-event-tests PRIVATE sb::event gtest_main)
+  gtest_discover_tests(sb-event-tests)
+endif()
+
+if(ANTIMONY_BUILD_AMALGAMATE_TESTS)
+  set(DIST_DIR "${CMAKE_SOURCE_DIR}/dist")
+
+  function(add_amalgamate_test TARGET_NAME)
+    add_executable(${TARGET_NAME} ${ARGN})
+    target_include_directories(${TARGET_NAME} PRIVATE "${DIST_DIR}")
+    target_compile_features(${TARGET_NAME} PRIVATE cxx_std_23)
+    target_link_libraries(${TARGET_NAME} PRIVATE gtest_main Threads::Threads)
+    gtest_discover_tests(${TARGET_NAME})
+  endfunction()
+
+  add_amalgamate_test(amalg-single-types amalgamate/TestSingleTypes.cpp)
+  add_amalgamate_test(amalg-single-meta amalgamate/TestSingleMeta.cpp)
+  add_amalgamate_test(amalg-single-container amalgamate/TestSingleContainer.cpp)
+  add_amalgamate_test(amalg-single-logger amalgamate/TestSingleLogger.cpp)
+  add_amalgamate_test(amalg-single-event amalgamate/TestSingleEvent.cpp)
+  add_amalgamate_test(amalg-antimony-all amalgamate/TestAntimonyAll.cpp)
+  add_amalgamate_test(amalg-mix-headers
+    amalgamate/TestMixForward.cpp
+    amalgamate/TestMixReverse.cpp
+  )
+  add_amalgamate_test(amalg-multi-tu
+    amalgamate/TestMultiTuA.cpp
+    amalgamate/TestMultiTuB.cpp
+  )
+
+  # Compile dist/decoder.cpp standalone with NO libs/ include dirs
+  add_executable(decoder-standalone "${DIST_DIR}/decoder.cpp")
+  target_compile_features(decoder-standalone PRIVATE cxx_std_23)
+
+  if(TARGET DeferApp)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(
+      NAME amalg-defer-e2e
+      COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/amalgamate/verify_defer_e2e.py"
+        --elf "$<TARGET_FILE:DeferApp>"
+        --stripped "$<TARGET_FILE_DIR:DeferApp>/DeferApp_stripped"
+        --decoder "$<TARGET_FILE:decoder-standalone>"
+    )
+  endif()
+endif()

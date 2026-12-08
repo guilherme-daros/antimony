@@ -1,0 +1,2 @@
+add_subdirectory(SparseBridgeApp)
+add_subdirectory(TypeBridgeApp)

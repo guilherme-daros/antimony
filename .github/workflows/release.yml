@@ -1,0 +1,124 @@
+name: Release Single Headers
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version label (e.g. v1.0.0)"
+        required: false
+        default: "dev"
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Clang
+            cc: clang
+            cxx: clang++
+            packages: clang ninja-build
+          - name: GCC
+            cc: gcc
+            cxx: g++
+            packages: g++ ninja-build
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ matrix.packages }}
+
+      - name: Generate single headers
+        run: python3 scripts/amalgamate.py
+
+      - name: Configure & Build
+        run: |
+          cmake -G Ninja -S . -B build \
+            -DCMAKE_C_COMPILER=${{ matrix.cc }} \
+            -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DANTIMONY_BUILD_TOOLS=ON \
+            -DANTIMONY_BUILD_EXAMPLES=ON \
+            -DANTIMONY_BUILD_TESTS=ON \
+            -DANTIMONY_BUILD_AMALGAMATE_TESTS=ON
+          cmake --build build
+
+      - name: Run CTest
+        run: ctest --test-dir build --output-on-failure
+
+  package-and-release:
+    name: Package & Publish Zip
+    needs: verify
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Determine version
+        id: meta
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+          elif [[ -n "${{ github.event.inputs.version }}" ]]; then
+            VERSION="${{ github.event.inputs.version }}"
+          else
+            VERSION="dev-$(git rev-parse --short HEAD)"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Install build & packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ zip
+
+      - name: Generate single headers & standalone decoder.cpp
+        run: python3 scripts/amalgamate.py --version "${{ steps.meta.outputs.version }}"
+
+      - name: Build Release Linux x86_64 decoder binary
+        run: |
+          g++ -std=c++23 -O2 -DNDEBUG dist/decoder.cpp -o dist/decoder
+          strip dist/decoder
+
+      - name: Pack release zip
+        run: |
+          STAGE="antimony-${{ steps.meta.outputs.version }}"
+          mkdir -p "${STAGE}"
+          cp dist/sb_types.hpp \
+             dist/sb_meta.hpp \
+             dist/sb_container.hpp \
+             dist/sb_logger.hpp \
+             dist/sb_event.hpp \
+             dist/antimony.hpp \
+             dist/decoder.cpp \
+             dist/decoder \
+             LICENSE.md \
+             README.md \
+             "${STAGE}/"
+          zip -r "antimony-${{ steps.meta.outputs.version }}.zip" "${STAGE}"
+          ls -lh "antimony-${{ steps.meta.outputs.version }}.zip"
+
+      - name: Upload zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: antimony-${{ steps.meta.outputs.version }}
+          path: antimony-${{ steps.meta.outputs.version }}.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: antimony-${{ steps.meta.outputs.version }}.zip
+          generate_release_notes: true

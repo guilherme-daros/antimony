@@ -2,12 +2,16 @@
 .cache
 .bin
 build
+build-*
 
-# Git stuff
-.git
+# Generated single-header distribution
+dist
+*.zip
 
 # Output
 output
 
 # App running files
 *.db
+*.log
+*.bin

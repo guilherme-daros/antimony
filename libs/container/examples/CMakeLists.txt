@@ -1,0 +1,5 @@
+add_subdirectory(ConcurrentHeapApp)
+add_subdirectory(FibonacciHeapApp)
+add_subdirectory(RingBufferApp)
+add_subdirectory(SlotMapApp)
+add_subdirectory(ViewApp)

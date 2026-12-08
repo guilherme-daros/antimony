@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  build-and-test:
+    name: Build & Test (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Clang
+            cc: clang
+            cxx: clang++
+            packages: clang ninja-build
+          - name: GCC
+            cc: gcc
+            cxx: g++
+            packages: g++ ninja-build
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ matrix.packages }}
+
+      - name: Generate single headers (dist/)
+        run: python3 scripts/amalgamate.py
+
+      - name: Configure CMake
+        run: |
+          cmake -G Ninja -S . -B build \
+            -DCMAKE_C_COMPILER=${{ matrix.cc }} \
+            -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DANTIMONY_BUILD_TOOLS=ON \
+            -DANTIMONY_BUILD_EXAMPLES=ON \
+            -DANTIMONY_BUILD_TESTS=ON \
+            -DANTIMONY_BUILD_AMALGAMATE_TESTS=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Run CTest (source + amalgamated + multi-TU + decoder e2e)
+        run: ctest --test-dir build --output-on-failure

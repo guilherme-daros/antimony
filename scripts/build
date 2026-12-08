@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 import argparse
+import glob
 import os
 import shutil
 import subprocess
 import sys
-import glob
 
 BUILD_DIR = "build"
+
 
 def run_command(command, check=True):
     try:
@@ -15,58 +16,73 @@ def run_command(command, check=True):
         print(f"Error executing command: {command}")
         sys.exit(e.returncode)
 
+
 def clean():
     print("Deleting build folders")
-    if os.path.exists(BUILD_DIR):
-        shutil.rmtree(BUILD_DIR)
-    if os.path.exists("output"):
-        shutil.rmtree("output")
-    for db_file in glob.glob("*.db"):
-        os.remove(db_file)
+    for folder in (BUILD_DIR, "output", ".bin", "dist"):
+        if os.path.exists(folder):
+            shutil.rmtree(folder)
+    for pattern in ("*.db", "*.log"):
+        for f in glob.glob(pattern):
+            os.remove(f)
 
-def configure(build_examples=False):
+
+def configure(build_examples=False, build_tests=False, build_amalgamate=False, compiler=None, build_type="Debug"):
     if not os.path.exists(BUILD_DIR):
         os.makedirs(BUILD_DIR)
-    
-    cmd = f'cmake -G "Ninja" -S . -B {BUILD_DIR}'
-    if build_examples:
-        cmd += " -DBUILD_EXAMPLES=yes -DCMAKE_BUILD_TYPE=Debug"
-    
+
+    cmd = (
+        f'cmake -G "Ninja" -S . -B {BUILD_DIR}'
+        f" -DCMAKE_BUILD_TYPE={build_type}"
+        f" -DANTIMONY_BUILD_EXAMPLES={'ON' if build_examples else 'OFF'}"
+        f" -DANTIMONY_BUILD_TESTS={'ON' if build_tests else 'OFF'}"
+        f" -DANTIMONY_BUILD_AMALGAMATE_TESTS={'ON' if build_amalgamate else 'OFF'}"
+    )
+    if compiler:
+        cmd += f" -DCMAKE_CXX_COMPILER={compiler}"
+
     run_command(cmd)
+
 
 def build(target=None):
     cmd = f"cmake --build {BUILD_DIR}"
     if target:
         cmd += f" --target {target}"
-    
     run_command(cmd)
 
+
 def main():
-    parser = argparse.ArgumentParser(description="Build and clean your project.", add_help=False)
-    parser.add_argument("-h", "--help", action="store_true", help="Show this help message and exit.")
-    parser.add_argument("-c", "--clean", action="store_true", help="Delete build folders.")
+    parser = argparse.ArgumentParser(description="Build, test, and amalgamate Antimony.")
+    parser.add_argument("-c", "--clean", action="store_true", help="Delete build, output, and dist folders.")
     parser.add_argument("-es", "--examples", action="store_true", help="Build all examples.")
-    parser.add_argument("-e", "--example", type=str, help="Build a specific example.")
+    parser.add_argument("-e", "--example", type=str, help="Build a specific example target.")
+    parser.add_argument("-t", "--tests", action="store_true", help="Build and run unit tests.")
+    parser.add_argument("-a", "--amalgamate", action="store_true", help="Generate dist/ single headers and test them.")
+    parser.add_argument("--compiler", type=str, default=None, help="C++ compiler (e.g. clang++, g++).")
+    parser.add_argument("--release", action="store_true", help="Build in Release mode.")
 
-    args, unknown = parser.parse_known_args()
-
-    if args.help:
-        parser.print_help()
-        sys.exit(0)
+    args = parser.parse_args()
 
     if args.clean:
         clean()
         sys.exit(0)
 
-    if args.examples:
-        configure(build_examples=True)
-        build()
-    elif args.example:
-        configure(build_examples=True)
-        build(target=args.example)
-    else:
-        configure(build_examples=False)
-        build()
+    if args.amalgamate:
+        run_command("python3 scripts/amalgamate.py")
+
+    build_type = "Release" if args.release else "Debug"
+    configure(
+        build_examples=args.examples or bool(args.example),
+        build_tests=args.tests,
+        build_amalgamate=args.amalgamate,
+        compiler=args.compiler,
+        build_type=build_type,
+    )
+    build(target=args.example)
+
+    if args.tests or args.amalgamate:
+        run_command(f"ctest --test-dir {BUILD_DIR} --output-on-failure")
+
 
 if __name__ == "__main__":
     main()
