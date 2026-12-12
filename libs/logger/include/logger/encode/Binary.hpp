@@ -3,15 +3,19 @@
 
 // Turns arguments and call sites into binary records. No decoding happens on the device.
 #include <cstdint>
-#include <ostream>
-#include <sstream>
-#include <string>
+#include <cstring>
 #include <string_view>
 #include <type_traits>
 
+#include "logger/Config.hpp"
 #include "logger/Level.hpp"
+#include "logger/Record.hpp"
 #include "logger/wire/Format.hpp"
 #include "types/StringLiteral.hpp"
+
+#if SB_LOGGER_OS
+#include <ostream>
+#endif
 
 #if defined(__linux__) || defined(__ELF__)
 #define SB_DEFMT_SECTION __attribute__((section("sb_defmt"), used, aligned(1)))
@@ -32,10 +36,12 @@ struct DeferredString {
   static constexpr auto value = S;
 };
 
+#if SB_LOGGER_OS
 template <types::StringLiteral S>
 inline auto operator<<(std::ostream& os, DeferredString<S>) -> std::ostream& {
   return os.write(S.data, static_cast<std::streamsize>(S.size()));
 }
+#endif
 
 template <types::StringLiteral S>
 struct DeferredStringStorage {
@@ -58,20 +64,38 @@ struct LogMetadata {
   }
 };
 
-inline void write_tag(std::ostream& os, ArgType tag) {
-  const auto raw = static_cast<char>(tag);
-  os.write(&raw, 1);
-}
-
-inline void write_string(std::ostream& os, std::string_view sv) {
-  write_tag(os, ArgType::String);
-  const auto len = static_cast<uint16_t>(sv.size());
-  os.write(reinterpret_cast<const char*>(&len), sizeof(len));
-  os.write(sv.data(), static_cast<std::streamsize>(len));
+// Arguments are written whole or not at all, except strings, which are cut to fit. One byte is always kept free for
+// the Truncated tag that finish() adds.
+inline auto fits(const RecordBuffer& record, std::size_t bytes) -> bool {
+  return !record.truncated() && bytes + 1 <= record.room();
 }
 
 template <typename T>
-inline void serialize_arg(std::ostream& os, const T& val);
+inline void write_value(RecordBuffer& record, ArgType tag, const T& value) {
+  if (!fits(record, 1 + sizeof(T))) {
+    record.mark_truncated();
+    return;
+  }
+  record.append(static_cast<char>(tag));
+  record.append(std::string_view{reinterpret_cast<const char*>(&value), sizeof(T)});
+}
+
+inline void write_string(RecordBuffer& record, std::string_view text) {
+  constexpr std::size_t header = 1 + sizeof(uint16_t);
+  if (!fits(record, header)) {
+    record.mark_truncated();
+    return;
+  }
+  const std::size_t room = record.room() - header - 1;
+  const bool cut = text.size() > room;
+  const auto length = static_cast<uint16_t>(cut ? room : text.size());
+  record.append(static_cast<char>(ArgType::String));
+  record.append(std::string_view{reinterpret_cast<const char*>(&length), sizeof(length)});
+  record.append(text.substr(0, length));
+  if (cut) {
+    record.mark_truncated();
+  }
+}
 
 }  // namespace sb::logger::encode
 
@@ -83,102 +107,85 @@ extern "C" const char __stop_sb_defmt_str[] __attribute__((weak));
 namespace sb::logger::encode {
 
 template <types::StringLiteral S>
-inline void serialize_arg(std::ostream& os, DeferredString<S>) {
-  write_tag(os, ArgType::DeferredStr);
-  const auto start_addr = reinterpret_cast<uintptr_t>(__start_sb_defmt_str);
-  const uint32_t str_id =
-      (start_addr != 0)
-          ? static_cast<uint32_t>(reinterpret_cast<uintptr_t>(DeferredStringStorage<S>::data_ptr()) - start_addr)
-          : 0;
-  os.write(reinterpret_cast<const char*>(&str_id), sizeof(str_id));
+inline auto string_id() -> uint32_t {
+  return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(DeferredStringStorage<S>::data_ptr()) -
+                               reinterpret_cast<uintptr_t>(__start_sb_defmt_str));
 }
 
-template <typename T>
-inline void serialize_arg(std::ostream& os, const T& val) {
+// Text is the stream that renders types the wire format has no tag for, and Scratch bounds that text.
+template <typename Text, std::size_t Scratch, typename T>
+inline void serialize_arg(RecordBuffer& record, const T& val) {
   using Decayed = std::decay_t<T>;
 
-  if constexpr (std::is_same_v<Decayed, bool>) {
-    write_tag(os, ArgType::Bool);
-    const uint8_t b = val ? 1 : 0;
-    os.write(reinterpret_cast<const char*>(&b), sizeof(b));
+  if constexpr (requires { []<types::StringLiteral S>(DeferredString<S>*) {}(static_cast<Decayed*>(nullptr)); }) {
+    []<types::StringLiteral S>(RecordBuffer& out, DeferredString<S>) {
+      write_value(out, ArgType::DeferredStr, string_id<S>());
+    }(record, val);
+  } else if constexpr (std::is_same_v<Decayed, bool>) {
+    write_value(record, ArgType::Bool, static_cast<uint8_t>(val ? 1 : 0));
   } else if constexpr (std::is_same_v<Decayed, char>) {
-    write_tag(os, ArgType::Char);
-    os.write(&val, sizeof(char));
+    write_value(record, ArgType::Char, val);
   } else if constexpr (std::is_same_v<Decayed, const char*> || std::is_same_v<Decayed, char*>) {
-    write_string(os, val ? std::string_view(val) : std::string_view("(null)"));
+    write_string(record, val ? std::string_view(val) : std::string_view("(null)"));
   } else if constexpr (std::is_convertible_v<T, std::string_view>) {
-    write_string(os, std::string_view(val));
+    write_string(record, std::string_view(val));
+  } else if constexpr (std::is_same_v<Decayed, float>) {
+    write_value(record, ArgType::Float, val);
   } else if constexpr (std::is_floating_point_v<Decayed>) {
-    if constexpr (std::is_same_v<Decayed, float>) {
-      write_tag(os, ArgType::Float);
-      os.write(reinterpret_cast<const char*>(&val), sizeof(float));
+    write_value(record, ArgType::Double, static_cast<double>(val));
+  } else if constexpr (std::is_integral_v<Decayed> && std::is_signed_v<Decayed>) {
+    if constexpr (sizeof(Decayed) == 1) {
+      write_value(record, ArgType::Int8, static_cast<int8_t>(val));
+    } else if constexpr (sizeof(Decayed) == 2) {
+      write_value(record, ArgType::Int16, static_cast<int16_t>(val));
+    } else if constexpr (sizeof(Decayed) == 4) {
+      write_value(record, ArgType::Int32, static_cast<int32_t>(val));
     } else {
-      write_tag(os, ArgType::Double);
-      const auto d = static_cast<double>(val);
-      os.write(reinterpret_cast<const char*>(&d), sizeof(double));
+      write_value(record, ArgType::Int64, static_cast<int64_t>(val));
     }
   } else if constexpr (std::is_integral_v<Decayed>) {
-    if constexpr (std::is_signed_v<Decayed>) {
-      if constexpr (sizeof(Decayed) == 1) {
-        write_tag(os, ArgType::Int8);
-        const auto v = static_cast<int8_t>(val);
-        os.write(reinterpret_cast<const char*>(&v), sizeof(v));
-      } else if constexpr (sizeof(Decayed) == 2) {
-        write_tag(os, ArgType::Int16);
-        const auto v = static_cast<int16_t>(val);
-        os.write(reinterpret_cast<const char*>(&v), sizeof(v));
-      } else if constexpr (sizeof(Decayed) == 4) {
-        write_tag(os, ArgType::Int32);
-        const auto v = static_cast<int32_t>(val);
-        os.write(reinterpret_cast<const char*>(&v), sizeof(v));
-      } else {
-        write_tag(os, ArgType::Int64);
-        const auto v = static_cast<int64_t>(val);
-        os.write(reinterpret_cast<const char*>(&v), sizeof(v));
-      }
+    if constexpr (sizeof(Decayed) == 1) {
+      write_value(record, ArgType::UInt8, static_cast<uint8_t>(val));
+    } else if constexpr (sizeof(Decayed) == 2) {
+      write_value(record, ArgType::UInt16, static_cast<uint16_t>(val));
+    } else if constexpr (sizeof(Decayed) == 4) {
+      write_value(record, ArgType::UInt32, static_cast<uint32_t>(val));
     } else {
-      if constexpr (sizeof(Decayed) == 1) {
-        write_tag(os, ArgType::UInt8);
-        const auto v = static_cast<uint8_t>(val);
-        os.write(reinterpret_cast<const char*>(&v), sizeof(v));
-      } else if constexpr (sizeof(Decayed) == 2) {
-        write_tag(os, ArgType::UInt16);
-        const auto v = static_cast<uint16_t>(val);
-        os.write(reinterpret_cast<const char*>(&v), sizeof(v));
-      } else if constexpr (sizeof(Decayed) == 4) {
-        write_tag(os, ArgType::UInt32);
-        const auto v = static_cast<uint32_t>(val);
-        os.write(reinterpret_cast<const char*>(&v), sizeof(v));
-      } else {
-        write_tag(os, ArgType::UInt64);
-        const auto v = static_cast<uint64_t>(val);
-        os.write(reinterpret_cast<const char*>(&v), sizeof(v));
-      }
+      write_value(record, ArgType::UInt64, static_cast<uint64_t>(val));
     }
-  } else if constexpr (std::is_pointer_v<Decayed>) {
-    write_tag(os, ArgType::Pointer);
-    const auto addr = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(val));
-    os.write(reinterpret_cast<const char*>(&addr), sizeof(addr));
+  } else if constexpr (std::is_pointer_v<Decayed> && !std::is_function_v<std::remove_pointer_t<Decayed>>) {
+    write_value(record, ArgType::Pointer, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(val)));
   } else {
-    std::ostringstream oss;
-    oss << val;
-    write_string(os, oss.str());
+    static_assert(!std::is_function_v<Decayed>, "Binary logs cannot take stream manipulators yet");
+    Record<Scratch> rendered;
+    Text text{rendered};
+    text.put(val);
+    write_string(record, rendered.view());
+    if (rendered.truncated()) {
+      record.mark_truncated();
+    }
   }
 }
 
-// The position of a call site's metadata within its section.
+// The position of a call site's metadata within its section. The section may start at address 0.
 inline auto log_id(const MetadataEntry* entry) -> uint32_t {
-  const auto start = reinterpret_cast<uintptr_t>(__start_sb_defmt);
-  return (start != 0)
-             ? static_cast<uint32_t>((reinterpret_cast<uintptr_t>(entry) - start) / sizeof(MetadataEntry))
-             : 0;
+  return static_cast<uint32_t>(
+      (reinterpret_cast<uintptr_t>(entry) - reinterpret_cast<uintptr_t>(__start_sb_defmt)) / sizeof(MetadataEntry));
 }
 
-inline auto make_packet(uint32_t id, std::string_view payload) -> std::string {
-  const PacketHeader packet_header{id, static_cast<uint16_t>(payload.size())};
-  std::string packet(reinterpret_cast<const char*>(&packet_header), sizeof(packet_header));
-  packet.append(payload);
-  return packet;
+// A record starts with space for the header, which is filled in once the arguments are known.
+inline void begin_packet(RecordBuffer& record) {
+  constexpr char empty[sizeof(PacketHeader)] = {};
+  record.append(std::string_view{empty, sizeof(empty)});
+}
+
+inline void finish_packet(RecordBuffer& record, uint32_t id) {
+  if (record.truncated()) {
+    const char tag = static_cast<char>(ArgType::Truncated);
+    record.overwrite_end({&tag, 1});
+  }
+  const PacketHeader header{id, static_cast<uint16_t>(record.size() - sizeof(PacketHeader))};
+  std::memcpy(record.data(), &header, sizeof(header));
 }
 
 }  // namespace sb::logger::encode

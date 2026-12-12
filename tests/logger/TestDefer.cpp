@@ -90,47 +90,50 @@ TEST(DeferTest, AllArgTypesRoundTrip) {
   using namespace sb::logger::literals;
   namespace detail = sb::logger::encode;
 
-  std::ostringstream oss;
-  detail::serialize_arg(oss, "prefix="_d);
-  detail::serialize_arg(oss, true);
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, false);
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, static_cast<int8_t>(-7));
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, static_cast<int16_t>(-300));
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, static_cast<int32_t>(-100000));
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, static_cast<int64_t>(-9000000000LL));
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, static_cast<uint8_t>(250));
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, static_cast<uint16_t>(60000));
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, static_cast<uint32_t>(4000000000U));
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, static_cast<uint64_t>(12345678901234ULL));
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, 1.5f);
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, 2.25);
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, std::string("dyn"));
-  detail::serialize_arg(oss, ' ');
+  sb::logger::Record<512> record;
+  const auto add = [&record](const auto& value) {
+    detail::serialize_arg<sb::logger::platform::OstreamText, 128>(record, value);
+  };
+  add("prefix="_d);
+  add(true);
+  add(' ');
+  add(false);
+  add(' ');
+  add(static_cast<int8_t>(-7));
+  add(' ');
+  add(static_cast<int16_t>(-300));
+  add(' ');
+  add(static_cast<int32_t>(-100000));
+  add(' ');
+  add(static_cast<int64_t>(-9000000000LL));
+  add(' ');
+  add(static_cast<uint8_t>(250));
+  add(' ');
+  add(static_cast<uint16_t>(60000));
+  add(' ');
+  add(static_cast<uint32_t>(4000000000U));
+  add(' ');
+  add(static_cast<uint64_t>(12345678901234ULL));
+  add(' ');
+  add(1.5f);
+  add(' ');
+  add(2.25);
+  add(' ');
+  add(std::string("dyn"));
+  add(' ');
   const char* null_cstr = nullptr;
-  detail::serialize_arg(oss, null_cstr);
-  detail::serialize_arg(oss, ' ');
-  detail::serialize_arg(oss, CustomPoint{3, 4});
-  detail::serialize_arg(oss, ' ');
+  add(null_cstr);
+  add(' ');
+  add(CustomPoint{3, 4});
+  add(' ');
   const void* ptr = reinterpret_cast<const void*>(static_cast<uintptr_t>(0xdeadbeef));
-  detail::serialize_arg(oss, ptr);
+  add(ptr);
 
   ASSERT_NE(__start_sb_defmt_str, nullptr);
   const std::string_view str_table(__start_sb_defmt_str,
                                    static_cast<size_t>(__stop_sb_defmt_str - __start_sb_defmt_str));
 
-  const std::string decoded = sb::logger::tools::decode_payload(oss.str(), str_table);
+  const std::string decoded = sb::logger::tools::decode_payload(record.view(), str_table);
   EXPECT_EQ(decoded,
             "prefix=true false -7 -300 -100000 -9000000000 250 60000 4000000000 12345678901234 1.5 2.25 dyn (null) "
             "(3,4) 0xdeadbeef");

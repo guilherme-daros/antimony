@@ -39,6 +39,25 @@ Motor::Info() << "rpm " << 1500;
 ```
 Use `sb::logger::NullSink` to switch a destination off without touching the call sites.
 
+Nothing allocates: a record is built in `MaxRecord<N>` bytes (512 by default) and cut with `...` if it does not fit.
+`Async<bytes>` queues records. Without an operating system, give the sink your own platform and transport, and call
+`poll()` from the main loop:
+```cpp
+struct Board {                 // your critical section and clock
+  struct Lock { void lock(); void unlock(); };   // must nest safely if you log from interrupts
+  static constexpr bool has_threads = false;
+  static std::uint32_t context_id();
+  static std::uint64_t now_ms();
+  static std::uint64_t uptime_ms();
+};
+struct Uart {
+  static void write(std::string_view bytes);
+  static void flush();
+};
+using Link = sb::logger::Sink<Board, Uart, sb::logger::Async<4096>>;
+Link::poll();
+```
+
 For binary logging (`sb::logger::Sink<sb::logger::Binary>` + `"..."_d`), log through `SB_LOG` so the call site is recorded (a plain `Info()` call decodes as `?:0`):
 ```cpp
 SB_LOG(DeferLogger, Info) << "Deferred log entry string "_d << 100;

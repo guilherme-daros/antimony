@@ -1,55 +1,64 @@
 #ifndef SB_LOGGER_ENCODE_CLOCK_HPP
 #define SB_LOGGER_ENCODE_CLOCK_HPP
 
-// Time stamps for text records.
-#include <chrono>
+// Time stamps for text records. The time itself comes from the platform.
+#include <cstddef>
 #include <cstdint>
-#include <format>
-#include <string>
 #include <string_view>
 
 namespace sb::logger::encode {
 
-class Uptime {
- public:
-  auto get() const -> std::string_view {
-    static const auto start = std::chrono::steady_clock::now();
-    const auto now = std::chrono::steady_clock::now();
-
-    const auto uptime_s = std::chrono::duration_cast<std::chrono::seconds>(now - start);
-    const auto uptime_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - start) % 1000;
-
-    // Use thread_local for the buffer to avoid allocations on every call.
-    static thread_local std::string uptime_str;
-    uptime_str = std::format("{:>{}}.{:0>3}", uptime_s.count(), seconds_width, uptime_ms.count());
-    return uptime_str;
+namespace detail {
+// Writes value as exactly `digits` decimal digits, ending just before `end`.
+inline void write_digits(char* end, std::uint64_t value, int digits) {
+  for (; digits > 0; --digits, value /= 10) {
+    *--end = static_cast<char>('0' + value % 10);
   }
-  constexpr auto width() const -> uint8_t { return seconds_width + 1 + milliseconds_width; }
+}
+}  // namespace detail
 
- private:
-  static constexpr uint8_t seconds_width = 5;
-  static constexpr uint8_t milliseconds_width = 3;
+// Time of day, UTC, as HH:MM:SS:mmm.
+struct Timestamp {
+  static constexpr std::size_t width = 12;
+
+  static auto format(std::uint64_t ms_since_epoch, char (&out)[24]) -> std::string_view {
+    const std::uint64_t ms = ms_since_epoch % 86'400'000;
+    detail::write_digits(out + 2, ms / 3'600'000, 2);
+    out[2] = ':';
+    detail::write_digits(out + 5, ms / 60'000 % 60, 2);
+    out[5] = ':';
+    detail::write_digits(out + 8, ms / 1000 % 60, 2);
+    out[8] = ':';
+    detail::write_digits(out + 12, ms % 1000, 3);
+    return {out, width};
+  }
+
+  template <typename Platform>
+  static auto now(char (&out)[24]) -> std::string_view {
+    return format(Platform::now_ms(), out);
+  }
 };
 
-class Timestamp {
- public:
-  using Default = Timestamp;
-  auto get() const -> std::string_view {
-    static thread_local std::string timestamp_str;
-    timestamp_str = format(std::chrono::system_clock::now());
-    return timestamp_str;
-  }
-  static auto format(std::chrono::system_clock::time_point now) -> std::string {
-    const auto s = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()) % 60;
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
+// Seconds and milliseconds since start, as "    7.045".
+struct Uptime {
+  static constexpr std::size_t width = 9;
 
-    return std::format("{:%H:%M}:{:0>2}:{:0>3}", now, s.count(), ms.count());
+  static auto format(std::uint64_t ms, char (&out)[24]) -> std::string_view {
+    std::uint64_t seconds = ms / 1000;
+    int digits = 1;
+    for (std::uint64_t rest = seconds; rest >= 10; rest /= 10) ++digits;
+    const int field = digits < 5 ? 5 : digits;
+    for (int i = 0; i < field; ++i) out[i] = ' ';
+    detail::write_digits(out + field, seconds, digits);
+    out[field] = '.';
+    detail::write_digits(out + field + 4, ms % 1000, 3);
+    return {out, static_cast<std::size_t>(field) + 4};
   }
-  constexpr auto width() const -> uint8_t { return timestamp_width; }
 
- private:
-  // "HH:MM:SS.ms" -> 8 + 1 + 3 = 12
-  static constexpr uint8_t timestamp_width = 12;
+  template <typename Platform>
+  static auto now(char (&out)[24]) -> std::string_view {
+    return format(Platform::uptime_ms(), out);
+  }
 };
 
 }  // namespace sb::logger::encode

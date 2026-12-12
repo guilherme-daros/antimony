@@ -4,31 +4,35 @@
 // Where records go and how. A sink is built from options, each from a different category, in any order.
 #include <concepts>
 #include <cstddef>
-#include <mutex>
-#include <ostream>
 #include <string_view>
 #include <type_traits>
 
-#include "delivery/Async.hpp"
-#include "delivery/Buffered.hpp"
-#include "delivery/Direct.hpp"
-#include "encode/Clock.hpp"
-#include "platform/Posix.hpp"
-#include "transport/Console.hpp"
-#include "transport/File.hpp"
+#include "logger/Config.hpp"
+#include "logger/delivery/Async.hpp"
+#include "logger/delivery/Buffered.hpp"
+#include "logger/delivery/Direct.hpp"
+#include "logger/encode/Clock.hpp"
+#include "logger/platform/Concept.hpp"
+#if SB_LOGGER_OS
+#include "logger/platform/Posix.hpp"
+#include "logger/transport/Console.hpp"
+#include "logger/transport/File.hpp"
+#endif
 
 namespace sb::logger {
 
-enum class Category { Transport, Encoding, Delivery, Platform, Unknown };
+enum class Category { Transport, Encoding, Delivery, Platform, RecordSize, Unknown };
 
 // --- Transports ---
+#if SB_LOGGER_OS
 using transport::Console;
 using transport::File;
+#endif
 
 template <typename T>
-concept IsTransport = requires(T t) {
-  { t.mutex() } -> std::same_as<std::mutex&>;
-  { t.stream() } -> std::same_as<std::ostream&>;
+concept IsTransport = requires(T t, std::string_view bytes) {
+  t.write(bytes);
+  t.flush();
 };
 
 // --- Encodings ---
@@ -36,9 +40,9 @@ using encode::Timestamp;
 using encode::Uptime;
 
 template <typename T>
-concept IsClock = requires(T t) {
-  { t.get() } -> std::same_as<std::string_view>;
-  { t.width() } -> std::convertible_to<int>;
+concept IsClock = requires(char (&out)[24]) {
+  { T::format(std::uint64_t{}, out) } -> std::same_as<std::string_view>;
+  { T::width } -> std::convertible_to<std::size_t>;
 };
 
 // One line of text per record, stamped by Clock.
@@ -56,30 +60,67 @@ struct Binary {
   using Clock = Timestamp;  // unused: binary records carry no time yet
 };
 
+// --- Record size ---
+// The largest record, in bytes. It sizes a buffer on the stack of every log statement.
+template <std::size_t Size>
+struct MaxRecord {
+  static_assert(Size >= 160 && Size <= 65535, "MaxRecord<Size>: Size must be between 160 and 65535");
+  static constexpr Category category = Category::RecordSize;
+  static constexpr std::size_t size = Size;
+};
+
 // --- Deliveries ---
+// What Async does when its queue is full.
+enum class Overflow { Default, Block, Drop };
+
 struct Direct {
   static constexpr Category category = Category::Delivery;
-  template <auto& TransportRef>
-  using Apply = delivery::Direct<TransportRef>;
+  template <typename Link, std::size_t Record>
+  using Apply = delivery::Direct<Link>;
 };
 
 template <std::size_t Size>
 struct Buffered {
   static_assert(Size > 0, "Buffered<Size>: Size must be at least 1 byte");
   static constexpr Category category = Category::Delivery;
-  template <auto& TransportRef>
-  using Apply = delivery::Buffered<TransportRef, Size>;
+  template <typename Link, std::size_t Record>
+  using Apply = delivery::Buffered<Link, Size, Record>;
 };
 
-template <std::size_t Records = 1024>
+// Default blocks where there are threads to make room, and drops where there are none.
+template <std::size_t Bytes = 65536, Overflow Policy = Overflow::Default>
 struct Async {
-  static_assert(Records > 0 && (Records & (Records - 1)) == 0, "Async<Records>: Records must be a power of 2");
   static constexpr Category category = Category::Delivery;
-  template <auto& TransportRef>
-  using Apply = delivery::Async<TransportRef, Records>;
+  template <typename Link, std::size_t Record>
+  struct Checked {
+    static_assert(Bytes >= Record + 2, "Async<Bytes>: the queue is too small for one record");
+    using type = delivery::Async<Link, Bytes, Record,
+                                 Policy == Overflow::Block ||
+                                     (Policy == Overflow::Default && Link::Platform::has_threads)>;
+  };
+  template <typename Link, std::size_t Record>
+  using Apply = typename Checked<Link, Record>::type;
 };
 
 namespace detail {
+
+struct NoTransport {};
+struct NoPlatform {
+  struct Lock {
+    void lock() {}
+    void unlock() {}
+  };
+  static constexpr bool has_threads = false;
+  static auto context_id() -> std::uint64_t { return 0; }  // for loggers on a NullSink
+};
+
+#if SB_LOGGER_OS
+using DefaultTransport = Console;
+using DefaultPlatform = platform::Posix;
+#else
+using DefaultTransport = NoTransport;
+using DefaultPlatform = NoPlatform;
+#endif
 
 template <typename T>
 consteval auto category_of() -> Category {
@@ -108,34 +149,53 @@ struct Select<C, Default, First, Rest...> {
 template <Category C, typename... Options>
 inline constexpr std::size_t count_of = (std::size_t{0} + ... + (category_of<Options>() == C ? 1 : 0));
 
-// One instance per transport type, so that every sink using a transport shares it.
-template <typename T>
-inline T transport_instance{};
+// One transport and one lock per transport type, so that every sink using a transport shares them.
+template <typename T, typename P>
+struct Link {
+  using Platform = P;
+  static inline T transport{};
+  static inline typename P::Lock lock{};
+};
 
 }  // namespace detail
 
 template <typename... Options>
 struct Sink {
   static_assert(detail::count_of<Category::Unknown, Options...> == 0,
-                "Sink: an option is not a transport, encoding, delivery or platform");
+                "Sink: an option is not a transport, encoding, delivery, platform or record size");
   static_assert(detail::count_of<Category::Transport, Options...> <= 1, "Sink: more than one transport");
   static_assert(detail::count_of<Category::Encoding, Options...> <= 1, "Sink: more than one encoding");
   static_assert(detail::count_of<Category::Delivery, Options...> <= 1, "Sink: more than one delivery");
   static_assert(detail::count_of<Category::Platform, Options...> <= 1, "Sink: more than one platform");
+  static_assert(detail::count_of<Category::RecordSize, Options...> <= 1, "Sink: more than one record size");
 
-  using Transport = typename detail::Select<Category::Transport, Console, Options...>::type;
+  using Transport = typename detail::Select<Category::Transport, detail::DefaultTransport, Options...>::type;
+  using Platform = typename detail::Select<Category::Platform, detail::DefaultPlatform, Options...>::type;
+  static_assert(!std::is_same_v<Transport, detail::NoTransport>, "Sink: this target has no default transport");
+  static_assert(!std::is_same_v<Platform, detail::NoPlatform>, "Sink: this target has no default platform");
+
   using Encoding = typename detail::Select<Category::Encoding, Text<>, Options...>::type;
+  static constexpr std::size_t max_record =
+      detail::Select<Category::RecordSize, MaxRecord<512>, Options...>::type::size;
   using DeliveryOption = typename detail::Select<Category::Delivery, Direct, Options...>::type;
-  using Platform = typename detail::Select<Category::Platform, platform::Posix, Options...>::type;
   // Buffers and queues are keyed by transport and delivery, so sinks that agree on both share them.
-  using Delivery = typename DeliveryOption::template Apply<detail::transport_instance<Transport>>;
+  using Link = detail::Link<Transport, Platform>;
+  using Delivery = typename DeliveryOption::template Apply<Link, max_record>;
 
   static constexpr bool enabled = true;
 
-  // A file is opened by the first log statement that reaches it.
-  static void open() { detail::transport_instance<Transport>.stream(); }
+  // A transport that has to be opened is opened by the first log statement that reaches it.
+  static void open() {
+    if constexpr (requires { Link::transport.open(); }) {
+      Link::transport.open();
+    }
+  }
   static void write(std::string_view record) { Delivery::deliver(record); }
   static void flush() { Delivery::flush(); }
+  // Writes queued records on a platform without threads, and returns how many.
+  static auto poll() -> std::size_t { return Delivery::poll(); }
+  // Records lost to a full queue.
+  static auto dropped() -> std::size_t { return Delivery::dropped(); }
 };
 
 using ConsoleSink = Sink<>;
@@ -143,9 +203,12 @@ using ConsoleSink = Sink<>;
 // Discards everything. Point a sink alias here to switch a destination off without touching the call sites.
 struct NullSink {
   using Encoding = Text<>;
-  using Platform = platform::Posix;
+  using Platform = detail::DefaultPlatform;
+  static constexpr std::size_t max_record = 0;
   static constexpr bool enabled = false;
   static void flush() {}
+  static auto poll() -> std::size_t { return 0; }
+  static auto dropped() -> std::size_t { return 0; }
 };
 
 namespace detail {

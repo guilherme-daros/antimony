@@ -43,14 +43,14 @@ TEST(AmalgAntimonyAll, ExercisesAllFiveLibraries) {
   EXPECT_EQ(heap.top(), 2);
 
   // sb::logger (Defer + _d)
-  std::ostringstream oss;
-  sb::logger::encode::serialize_arg(oss, "antimony="_d);
-  sb::logger::encode::serialize_arg(oss, 2026);
+  sb::logger::Record<64> record;
+  sb::logger::encode::serialize_arg<sb::logger::TextWriter, 32>(record, "antimony="_d);
+  sb::logger::encode::serialize_arg<sb::logger::TextWriter, 32>(record, 2026);
   ASSERT_NE(__start_sb_defmt_str, nullptr);
   const std::string_view table(__start_sb_defmt_str,
                                static_cast<size_t>(__stop_sb_defmt_str - __start_sb_defmt_str));
   EXPECT_NE(table.find("antimony="), std::string_view::npos);
-  EXPECT_EQ(oss.str().size(), 10U);  // tag + string id, tag + int32
+  EXPECT_EQ(record.size(), 10U);  // tag + string id, tag + int32
 
   // sb::event
   AllReceiver recv;

@@ -239,6 +239,14 @@ in `sb::event`.
 keyed by transport and delivery, so option order cannot split it. Until phase 3, `Async<N>` counts records, not bytes,
 and the platform option only supplies the context id. `Serial` arrives with phase 5.
 
+**Phase 3 is done.** Records have a fixed size (`MaxRecord<N>`, 512 by default), `Async<bytes>` is a byte queue with
+`poll()` and a drop count, and the whole logger compiles for a Cortex-M4 (a required CI job). Differences from the
+plan:
+- Linux formats with `std::ostream` over the fixed record, so manipulators and `operator<<` work as before. Other
+  platforms use `TextWriter`, or their own `TextStream`.
+- Without threads, `Async` writes outside the lock, so its transport must not be shared with another delivery.
+- Manipulators on a binary sink are now a compile error instead of garbage.
+
 ## 8. Assumptions
 
 Taken from our discussion; correct any that are wrong.

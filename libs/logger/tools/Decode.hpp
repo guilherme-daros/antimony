@@ -172,6 +172,10 @@ inline auto decode_payload(std::string_view payload, std::string_view str_table 
         }
         break;
       }
+      case ArgType::Truncated: {
+        out << "<truncated>";
+        break;
+      }
       default:
         out << "<unknown tag 0x" << std::hex << static_cast<unsigned>(tag) << std::dec << ">";
         return out.str();

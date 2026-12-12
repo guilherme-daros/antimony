@@ -64,5 +64,5 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib
 
-      - name: Compile portable headers for Cortex-M4
-        run: ./scripts/check_baremetal.sh --report
+      - name: Compile the logger for Cortex-M4
+        run: ./scripts/check_baremetal.sh

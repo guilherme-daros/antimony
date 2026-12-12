@@ -28,6 +28,7 @@ if(ANTIMONY_BUILD_TESTS)
     logger/TestTiming.cpp
     logger/TestDisable.cpp
     logger/TestSink.cpp
+    logger/TestRecord.cpp
     logger/TestAsync.cpp
     logger/TestDefer.cpp
     logger/TestGolden.cpp
@@ -48,14 +49,14 @@ if(ANTIMONY_BUILD_TESTS)
     set_tests_properties(compile-fail-${NAME} PROPERTIES PASS_REGULAR_EXPRESSION "${MESSAGE}")
   endfunction()
 
-  add_compile_fail_test(unknown-option UNKNOWN_OPTION "not a transport, encoding, delivery or platform")
+  add_compile_fail_test(unknown-option UNKNOWN_OPTION "not a transport, encoding, delivery, platform or record size")
   add_compile_fail_test(two-transports TWO_TRANSPORTS "more than one transport")
   add_compile_fail_test(two-encodings TWO_ENCODINGS "more than one encoding")
   add_compile_fail_test(two-deliveries TWO_DELIVERIES "more than one delivery")
   add_compile_fail_test(option-without-sink OPTION_WITHOUT_SINK "the second argument must be a sink")
   add_compile_fail_test(long-domain LONG_DOMAIN "does not fit in the metadata")
   add_compile_fail_test(empty-buffer EMPTY_BUFFER "Size must be at least 1 byte")
-  add_compile_fail_test(odd-queue ODD_QUEUE "Records must be a power of 2")
+  add_compile_fail_test(small-queue SMALL_QUEUE "the queue is too small for one record")
 
   add_executable(sb-event-tests event/TestEvent.cpp)
   target_link_libraries(sb-event-tests PRIVATE sb::event gtest_main)

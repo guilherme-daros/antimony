@@ -18,8 +18,8 @@ using L = Logger<"x", File<"a">>;
 using L = Logger<"a-domain-name-that-is-longer-than-31-characters", Sink<Binary>>;
 #elif defined(EMPTY_BUFFER)
 using L = Logger<"x", Sink<Buffered<0>>>;
-#elif defined(ODD_QUEUE)
-using L = Logger<"x", Sink<Async<1000>>>;
+#elif defined(SMALL_QUEUE)
+using L = Logger<"x", Sink<Async<64>>>;
 #else
 using L = Logger<"x">;  // proves that the file itself compiles
 #endif

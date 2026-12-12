@@ -23,9 +23,9 @@ TEST(AmalgMultiTuOdr, SharedSingletonsAndCrossTuDefmtSections) {
   EXPECT_TRUE(sb::system::SignalManager::enable(sb::system::Signal::Enum::SIGUSR2).has_value());
 
   // Cross-TU sb_defmt_str section merging: decode strings serialized in TU A and TU B
-  std::ostringstream oss_a;
-  sb::logger::encode::serialize_arg(oss_a, "from_tu_a="_d);
-  sb::logger::encode::serialize_arg(oss_a, 111);
+  sb::logger::Record<64> record_a;
+  sb::logger::encode::serialize_arg<sb::logger::TextWriter, 32>(record_a, "from_tu_a="_d);
+  sb::logger::encode::serialize_arg<sb::logger::TextWriter, 32>(record_a, 111);
 
   std::string payload_b = multi_tu_b_serialize_deferred();
 
@@ -39,6 +39,6 @@ TEST(AmalgMultiTuOdr, SharedSingletonsAndCrossTuDefmtSections) {
     std::memcpy(&id, payload.data() + 1, sizeof(id));
     return std::string_view{str_table.substr(id).data()};
   };
-  EXPECT_EQ(referenced(oss_a.str()), "from_tu_a=");
+  EXPECT_EQ(referenced(std::string{record_a.view()}), "from_tu_a=");
   EXPECT_EQ(referenced(payload_b), "from_tu_b=");
 }

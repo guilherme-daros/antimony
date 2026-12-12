@@ -2,25 +2,26 @@
 #define SB_LOGGER_TRANSPORT_FILE_HPP
 
 #include <fstream>
-#include <ostream>
+#include <string_view>
 
-#include "logger/platform/Posix.hpp"
 #include "types/StringLiteral.hpp"
 
 namespace sb::logger::transport {
 
+// Appends to a file, which is opened by the first statement that uses it.
 template <types::StringLiteral FilePath>
-class File {
- public:
-  auto stream() -> std::ostream& {
-    static std::ofstream ofs{FilePath.data, std::ios::out | std::ios::app};
-    return ofs;
+struct File {
+  static void open() { stream(); }
+  static void write(std::string_view bytes) {
+    stream().write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
   }
-
-  auto mutex() -> platform::Posix::Lock& { return mtx_; }
+  static void flush() { stream().flush(); }
 
  private:
-  inline static platform::Posix::Lock mtx_;
+  static auto stream() -> std::ofstream& {
+    static std::ofstream file{FilePath.data, std::ios::out | std::ios::app};
+    return file;
+  }
 };
 
 }  // namespace sb::logger::transport

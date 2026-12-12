@@ -3,46 +3,55 @@
 
 // Collects records and writes them once Size bytes are waiting.
 #include <cstddef>
-#include <mutex>
-#include <ostream>
-#include <string>
+#include <cstring>
 #include <string_view>
+
+#include "logger/platform/Concept.hpp"
 
 namespace sb::logger::delivery {
 
-template <auto& Transport, std::size_t Size>
+template <typename Link, std::size_t Size, std::size_t MaxRecord>
 class Buffered {
  public:
   static void deliver(std::string_view record) {
-    flush_at_exit();
-    std::scoped_lock lock{Transport.mutex()};
-    buffer_.append(record);
-    if (buffer_.size() >= Size) {
+    if constexpr (Link::Platform::has_threads) {
+      flush_at_exit();
+    }
+    const platform::Guard guard{Link::lock};
+    std::memcpy(buffer_ + used_, record.data(), record.size());  // fits: used_ < Size on entry
+    used_ += record.size();
+    if (used_ >= Size) {
       write_buffer();
     }
   }
 
   static void flush() {
-    std::scoped_lock lock{Transport.mutex()};
+    const platform::Guard guard{Link::lock};
     write_buffer();
   }
 
+  static auto poll() -> std::size_t { return 0; }
+  static auto dropped() -> std::size_t { return 0; }
+
  private:
   static void write_buffer() {
-    Transport.stream() << buffer_ << std::flush;
-    buffer_.clear();
+    if (used_ > 0) {
+      Link::transport.write({buffer_, used_});
+      used_ = 0;
+    }
+    Link::transport.flush();
   }
 
   // Writes out what is still buffered when the program exits normally (not on abort or an unhandled signal).
-  // Created on first use, after the output stream, so it is destroyed before the stream is.
+  // Created on first use, after the transport was opened, so it is destroyed before the transport is.
   static void flush_at_exit() {
-    Transport.stream();
     static const struct Flusher {
       ~Flusher() { flush(); }
     } flusher;
   }
 
-  static inline std::string buffer_;
+  static inline char buffer_[Size + MaxRecord];
+  static inline std::size_t used_ = 0;
 };
 
 }  // namespace sb::logger::delivery

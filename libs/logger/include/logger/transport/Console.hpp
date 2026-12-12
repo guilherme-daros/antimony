@@ -2,25 +2,15 @@
 #define SB_LOGGER_TRANSPORT_CONSOLE_HPP
 
 #include <iostream>
-#include <ostream>
-
-#include "logger/platform/Posix.hpp"
+#include <string_view>
 
 namespace sb::logger::transport {
 
-class Console {
- public:
-  using Default = Console;
-
-  auto stream() -> std::ostream& {
-    static auto& pStream = std::cout;
-    return pStream;
+struct Console {
+  static void write(std::string_view bytes) {
+    std::cout.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
   }
-
-  auto mutex() -> platform::Posix::Lock& { return mtx_; }
-
- private:
-  inline static platform::Posix::Lock mtx_;
+  static void flush() { std::cout.flush(); }
 };
 
 }  // namespace sb::logger::transport

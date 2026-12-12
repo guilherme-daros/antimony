@@ -4,28 +4,45 @@
 // The front end: filters by level, captures the call site and passes each record to a sink.
 #include <atomic>
 #include <cstdint>
-#include <ostream>
 #include <source_location>
-#include <sstream>
 #include <string_view>
 
 #include "Level.hpp"
+#include "Record.hpp"
 #include "Sink.hpp"
 #include "encode/Binary.hpp"
 #include "encode/Text.hpp"
+#include "encode/TextWriter.hpp"
 
 #include "types/StringLiteral.hpp"
+
+#if SB_LOGGER_OS
+#include <ostream>
+#endif
 
 namespace sb::logger {
 
 namespace detail {
+// The platform's own stream where it has one.
+template <typename Platform>
+struct TextStreamFor {
+  using type = TextWriter;
+};
+template <typename Platform>
+  requires requires { typename Platform::TextStream; }
+struct TextStreamFor<Platform> {
+  using type = typename Platform::TextStream;
+};
+
 // What a compiled-out or discarded log statement streams into.
 struct NullLine {
   template <typename T>
   auto operator<<(const T&) const -> const NullLine& {
     return *this;
   }
+#if SB_LOGGER_OS
   void operator<<(std::ostream& (*)(std::ostream&)) const {}
+#endif
 };
 }  // namespace detail
 
@@ -41,14 +58,23 @@ class Logger {
 
   template <Level level_v, types::StringLiteral file_v, uint32_t line_v>
   class LogImpl {
+    using Platform = typename SinkT::Platform;
+    using Stream = typename detail::TextStreamFor<Platform>::type;
+
    public:
     explicit LogImpl(const uint64_t id, std::string_view path = {})
-        : id_(id), enabled_(logging_level.load(std::memory_order_relaxed) >= level_v) {
+        : enabled_(logging_level.load(std::memory_order_relaxed) >= level_v), stream_(record_) {
       SinkT::open();
-      if constexpr (!is_binary) {
-        if (enabled_) {
-          file_ = encode::file_name(path);
-        }
+      if (!enabled_) {
+        return;
+      }
+      if constexpr (is_binary) {
+        encode::begin_packet(record_);
+      } else {
+        using Clock = typename SinkT::Encoding::Clock;
+        char time[24];
+        encode::write_prefix(record_, Clock::template now<Platform>(time), Clock::width, id, Domain.view(), level_v,
+                             encode::file_name(path));
       }
     }
 
@@ -62,30 +88,40 @@ class Logger {
 
       if constexpr (is_binary) {
         using Meta = encode::LogMetadata<Domain, level_v, file_v, line_v>;
-        SinkT::write(encode::make_packet(encode::log_id(Meta::entry_ptr()), os_.str()));
+        encode::finish_packet(record_, encode::log_id(Meta::entry_ptr()));
       } else {
-        const typename SinkT::Encoding::Clock clock;
-        SinkT::write(encode::format_line(clock.get(), clock.width(), id_, Domain.data, level_v, file_, os_.str()));
+        encode::finish_line(record_);
       }
+      SinkT::write(record_.view());
     }
 
     template <typename T>
     auto operator<<(const T& token) -> LogImpl& {
       if (enabled_) {
         if constexpr (is_binary) {
-          encode::serialize_arg(os_, token);
+          encode::serialize_arg<Stream, SinkT::max_record>(record_, token);
         } else {
-          os_ << token;
+          stream_.put(token);
         }
       }
       return *this;
     }
 
+#if SB_LOGGER_OS
+    // std::hex and friends are overloaded names, so they need a parameter type to be picked.
+    auto operator<<(std::ios_base& (*manipulator)(std::ios_base&)) -> LogImpl& {
+      static_assert(!is_binary, "Binary logs cannot take stream manipulators yet");
+      if (enabled_) {
+        stream_.put(manipulator);
+      }
+      return *this;
+    }
+#endif
+
    private:
-    std::ostringstream os_;
-    std::string_view file_;
-    const uint64_t id_;
+    Record<SinkT::max_record> record_;
     const bool enabled_;
+    Stream stream_;
   };
 
   template <Level level_v>

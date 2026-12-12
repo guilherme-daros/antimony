@@ -25,6 +25,7 @@ enum class ArgType : uint8_t {
   Double = 0x0D,
   Pointer = 0x0E,
   DeferredStr = 0x0F,
+  Truncated = 0x10,  // the record was full; nothing follows
 };
 
 #pragma pack(push, 1)
