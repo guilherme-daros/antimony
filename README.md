@@ -2,7 +2,7 @@
 
 A lightweight, pure-`inline` C++23 header-only utility library collection designed for embedded Linux and systems programming.
 
-**Requirements**: C++23 compiler (**GCC >= 14** or **Clang >= 19**) with `libstdc++ >= 14` (required for `std::expected` and template ELF section placement in `sb::logger::config::Defer`).
+**Requirements**: C++23 compiler (**GCC >= 14** or **Clang >= 19**) with `libstdc++ >= 14` (required for `std::expected` and the ELF section placement behind binary logging).
 
 ## Libraries
 
@@ -57,6 +57,20 @@ struct Uart {
 using Link = sb::logger::Sink<Board, Uart, sb::logger::Async<4096>>;
 Link::poll();
 ```
+
+[`libs/logger/examples/BareMetal`](libs/logger/examples/BareMetal) is a complete firmware for a Cortex-M4, run in QEMU by `scripts/baremetal_example.sh`. To use binary logs in your own firmware:
+- in your linker script, name the region for constants and include [`libs/logger/platform/sb_logger.ld`](libs/logger/platform/sb_logger.ld) inside `SECTIONS`, so that log text stays in the ELF file and out of flash;
+- link with `-Wl,--build-id`, and return `sb::logger::platform::linker_build_id()` from your platform's `build_id()`.
+
+Flash used by the example, built with `-Os` and newlib-nano (RAM is 1 KB, almost all of it the queue):
+
+| Logging | Flash |
+| --- | --- |
+| Binary | 2.7 KB |
+| Text, no floating point | 6.1 KB |
+| Text, with floating point | 123 KB |
+
+The last is the standard library's floating point formatting. On a small device, log floats in binary.
 
 For binary logging (`sb::logger::Sink<sb::logger::Binary<>>` + `"..."_d`), the device sends ids and raw arguments, and `decoder` turns them back into text:
 ```bash

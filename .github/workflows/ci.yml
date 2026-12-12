@@ -52,8 +52,10 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   baremetal:
-    name: Bare-metal compile check
-    runs-on: ubuntu-24.04
+    name: Bare-metal (Cortex-M4)
+    runs-on: ubuntu-latest
+    # For arm-none-eabi GCC 14: binary logging does not work with the GCC 13 that ubuntu-24.04 ships.
+    container: ubuntu:26.04
 
     steps:
       - name: Checkout
@@ -61,8 +63,11 @@ jobs:
 
       - name: Install toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib
+          apt-get update
+          apt-get install -y gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib qemu-system-arm g++
 
       - name: Compile the logger for Cortex-M4
         run: ./scripts/check_baremetal.sh
+
+      - name: Run the example in QEMU and decode its logs
+        run: ./scripts/baremetal_example.sh

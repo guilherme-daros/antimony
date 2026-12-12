@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "CallSite.hpp"
+#include "Config.hpp"
 #include "Level.hpp"
 #include "Record.hpp"
 #include "Sink.hpp"
@@ -56,6 +57,7 @@ class Logger {
   static constexpr bool is_binary = SinkT::Encoding::binary;
   static constexpr bool stamped = [] {
     if constexpr (is_binary) {
+      static_assert(SB_LOGGER_HAS_SECTIONS, "Binary logging needs GCC 14 or newer, or Clang");
       return SinkT::Encoding::stamp != Stamp::None;
     } else {
       return false;

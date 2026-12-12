@@ -9,4 +9,12 @@
 #define SB_LOGGER_OS 0
 #endif
 
+// Binary logging keeps its text out of the device by placing statics of templates in ELF sections. GCC before 14
+// ignores the section attribute there, so the text would be flashed and the decoder would find nothing.
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ < 14
+#define SB_LOGGER_HAS_SECTIONS 0
+#else
+#define SB_LOGGER_HAS_SECTIONS 1
+#endif
+
 #endif  // SB_LOGGER_CONFIG_HPP
