@@ -1,10 +1,10 @@
-/* QEMU's mps2-an386: a Cortex-M4 with code memory at 0 and RAM at 0x20000000. */
+/* nRF51822 (BBC micro:bit v1): 256 KB of flash at 0 and 16 KB of RAM at 0x20000000. */
 ENTRY(Reset_Handler)
 
 MEMORY
 {
-  FLASH (rx) : ORIGIN = 0x00000000, LENGTH = 512K
-  RAM (rwx)  : ORIGIN = 0x20000000, LENGTH = 128K
+  FLASH (rx) : ORIGIN = 0x00000000, LENGTH = 256K
+  RAM (rwx)  : ORIGIN = 0x20000000, LENGTH = 16K
 }
 REGION_ALIAS("SB_LOGGER_FLASH", FLASH);
 

@@ -14,10 +14,10 @@ out="$(mktemp -d /tmp/sb-baremetal.XXXXXX)"
 trap 'rm -rf "$out"' EXIT
 chmod 755 "$out"
 
-flags=(-std=c++23 -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -Os -g
+flags=(-std=c++23 -mcpu=cortex-m0 -mthumb -Os -g
   -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffunction-sections -fdata-sections -Wall -Wextra -Werror
   -nostartfiles --specs=nano.specs --specs=nosys.specs
-  -T "$example/mps2.ld" -Llibs/logger/platform -Wl,--gc-sections -Wl,--build-id)
+  -T "$example/microbit.ld" -Llibs/logger/platform -Wl,--gc-sections -Wl,--build-id)
 for lib in types meta container logger; do flags+=("-Ilibs/$lib/include"); done
 "$CXX" "${flags[@]}" "$example/Startup.cpp" "$example/Main.cpp" -o "$out/firmware.elf"
 
@@ -29,18 +29,18 @@ fi
 
 # What is flashed must hold none of the log text or file names.
 "$OBJCOPY" -O binary "$out/firmware.elf" "$out/firmware.bin"
-if grep -qaE "boot |tick |dropped|Firmware|SysTick|Main\.cpp" "$out/firmware.bin"; then
+if grep -qaE "boot |tick |dropped|Firmware|Timer|Main\.cpp" "$out/firmware.bin"; then
   echo "log strings are in the flash image" >&2
   exit 1
 fi
 
 "$DECODER" --elf "$out/firmware.elf" --src "$example" --write-dict "$out/firmware.sbdict"
-timeout 60 "${qemu[@]}" -M mps2-an386 -display none -monitor none -serial stdio \
+timeout 60 "${qemu[@]}" -M microbit -display none -monitor none -serial stdio \
   -semihosting-config enable=on,target=native -kernel "$out/firmware.elf" </dev/null >"$out/uart.bin"
 decoded="$("$DECODER" --dict "$out/firmware.sbdict" --log "$out/uart.bin")"
 echo "$decoded"
 
-for expected in "build ID matches" "[Firmware] [I] Main.cpp:" "boot 42 1.5" "[SysTick] [W] Main.cpp:" "tick 3" \
+for expected in "build ID matches" "[Firmware] [I] Main.cpp:" "boot 42 1.5" "[Timer] [W] Main.cpp:" "tick 3" \
   "dropped records: 0"; do
   grep -qF -- "$expected" <<<"$decoded" || { echo "missing from the decoded log: $expected" >&2; exit 1; }
 done
