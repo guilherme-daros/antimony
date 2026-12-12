@@ -17,6 +17,6 @@ TEST(DisableTest, DisabledLoggerCompilation) {
 
 TEST(DisableTest, MacroCompilesWhenDisabled) {
   using DisabledLogger = sb::logger::Logger<"DisabledMacro", sb::logger::NullSink>;
-  SB_LOG(DisabledLogger, Info) << "ignored " << 1;
+  DisabledLogger::Info() << "ignored " << 1;
   SUCCEED();
 }

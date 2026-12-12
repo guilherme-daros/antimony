@@ -101,6 +101,7 @@ if(ANTIMONY_BUILD_AMALGAMATE_TESTS)
         --elf "$<TARGET_FILE:DeferApp>"
         --stripped "$<TARGET_FILE_DIR:DeferApp>/DeferApp_stripped"
         --decoder "$<TARGET_FILE:decoder-standalone>"
+        --src "${CMAKE_SOURCE_DIR}/libs/logger/examples/DeferApp"
     )
   endif()
 endif()

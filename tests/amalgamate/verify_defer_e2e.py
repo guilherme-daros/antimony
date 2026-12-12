@@ -12,6 +12,7 @@ def main() -> int:
     parser.add_argument("--elf", required=True)
     parser.add_argument("--stripped", required=True)
     parser.add_argument("--decoder", required=True)
+    parser.add_argument("--src", required=True)
     args = parser.parse_args()
 
     # 1. Verify zero deferred/domain/file strings remain in stripped binary
@@ -25,7 +26,7 @@ def main() -> int:
     for binary in (args.elf, args.stripped):
         app = subprocess.run([binary], capture_output=True, check=True)
         dec = subprocess.run(
-            [args.decoder, "--elf", args.elf],
+            [args.decoder, "--elf", args.elf, "--src", args.src],
             input=app.stdout,
             capture_output=True,
             check=True,

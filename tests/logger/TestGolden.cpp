@@ -94,13 +94,15 @@ TEST(GoldenTextTest, FilteredRecordsWriteNothing) {
 
 namespace {
 
-// header: u32 log_id, u16 payload length. The log_id depends on the link, so it is skipped.
+// header: log_id, file hash, line, payload length, all little-endian. The log_id depends on the link.
 auto payload_of(const std::string& stream) -> std::string {
-  EXPECT_GE(stream.size(), 6U);
-  std::uint16_t length = 0;
-  std::memcpy(&length, stream.data() + 4, sizeof(length));
-  EXPECT_EQ(stream.size(), 6U + length);
-  return stream.substr(6);
+  EXPECT_GE(stream.size(), 14U);
+  const auto byte = [&stream](std::size_t i) { return static_cast<std::uint32_t>(static_cast<unsigned char>(stream[i])); };
+  const auto u32 = [&byte](std::size_t i) { return byte(i) | byte(i + 1) << 8 | byte(i + 2) << 16 | byte(i + 3) << 24; };
+  EXPECT_EQ(u32(4), wire::file_hash("TestGolden.cpp"));
+  EXPECT_GT(u32(8), 0U);
+  EXPECT_EQ(stream.size(), 14U + (byte(12) | byte(13) << 8));
+  return stream.substr(14);
 }
 
 template <typename L>
@@ -117,21 +119,21 @@ void expect_binary(const char* path) {
 
 TEST(GoldenBinaryTest, Direct) {
   std::filesystem::remove("golden_direct.bin");
-  expect_binary<Logger<"GoldenDirect", Sink<File<"golden_direct.bin">, Binary>>>("golden_direct.bin");
+  expect_binary<Logger<"GoldenDirect", Sink<File<"golden_direct.bin">, Binary<>>>>("golden_direct.bin");
 }
 
 TEST(GoldenBinaryTest, Async) {
   std::filesystem::remove("golden_async.bin");
-  expect_binary<Logger<"GoldenAsync", Sink<File<"golden_async.bin">, Async<>, Binary>>>(
+  expect_binary<Logger<"GoldenAsync", Sink<File<"golden_async.bin">, Async<>, Binary<>>>>(
       "golden_async.bin");
 }
 
 TEST(GoldenBinaryTest, BufferedRecordsWaitForFlush) {
   std::filesystem::remove("golden_buffered.bin");
-  using L = Logger<"GoldenBuffered", Sink<File<"golden_buffered.bin">, Buffered<4096>, Binary>>;
+  using L = Logger<"GoldenBuffered", Sink<File<"golden_buffered.bin">, Buffered<4096>, Binary<>>>;
   L::Info() << 1;
   EXPECT_EQ(std::filesystem::file_size("golden_buffered.bin"), 0U);
   L::flush();
-  EXPECT_EQ(std::filesystem::file_size("golden_buffered.bin"), 11U);
+  EXPECT_EQ(std::filesystem::file_size("golden_buffered.bin"), 19U);
   std::filesystem::remove("golden_buffered.bin");
 }

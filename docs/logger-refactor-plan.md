@@ -247,6 +247,10 @@ plan:
 - Without threads, `Async` writes outside the lock, so its transport must not be shared with another delivery.
 - Manipulators on a binary sink are now a compile error instead of garbage.
 
+**Phase 4 is done.** Binary records carry a file hash and line (`SB_LOG` is gone), every integer is little-endian,
+`Binary<Stamp::Uptime>` adds a timestamp, and `std::hex`, `std::dec` and `std::oct` work. Metadata is one entry per
+domain and level. `decoder --src` resolves file names until the dictionary arrives.
+
 ## 8. Assumptions
 
 Taken from our discussion; correct any that are wrong.

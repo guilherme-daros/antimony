@@ -87,7 +87,7 @@ TEST(RecordTest, LongLineIsCutAndMarked) {
 
 TEST(RecordTest, BinaryRecordIsCutAndStillDecodes) {
   Memory::written.clear();
-  using L = Logger<"cut-binary", Sink<Board, Memory, MaxRecord<160>, Binary>>;
+  using L = Logger<"cut-binary", Sink<Board, Memory, MaxRecord<160>, Binary<>>>;
 
   L::Info() << 1 << std::string(500, 'y') << 2;
 

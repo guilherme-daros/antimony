@@ -43,7 +43,7 @@ TEST(OutputTest, ReportsCallerFile) {
   using LocationLogger = sb::logger::Logger<"Location", sb::logger::Sink<sb::logger::File<"test_location.log">>>;
 
   LocationLogger::Info() << "plain call";
-  SB_LOG(LocationLogger, Info) << "macro call";
+  LocationLogger::Info() << "macro call";
 
   std::ifstream in(log_filename);
   std::string line;

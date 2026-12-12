@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -21,9 +23,25 @@ namespace {
 struct Metadata {
   std::string domain;
   std::string level;
-  std::string file;
-  uint32_t line{0};
+  uint8_t flags{0};
 };
+
+// The names behind the file hashes, taken from the source folders.
+using FileNames = std::map<uint32_t, std::string>;
+
+void add_sources(FileNames& names, const std::string& folder) {
+  std::error_code error;
+  for (auto it = std::filesystem::recursive_directory_iterator(folder, error);
+       !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
+    if (it->is_regular_file()) {
+      const std::string name = it->path().filename().string();
+      names.emplace(sb::logger::wire::file_hash(name), name);
+    }
+  }
+  if (error) {
+    std::cerr << "[decoder] Warning: cannot read sources in " << folder << ": " << error.message() << std::endl;
+  }
+}
 
 struct ElfSymbols {
   std::map<uintptr_t, Metadata> metadata;
@@ -84,8 +102,7 @@ auto parse_elf(const std::string& elf_path) -> ElfSymbols {
       Metadata meta;
       meta.domain = std::string(entries[i].domain);
       meta.level = std::string(entries[i].level);
-      meta.file = std::string(entries[i].file);
-      meta.line = entries[i].line;
+      meta.flags = entries[i].flags;
 
       result.metadata[i] = meta;
     }
@@ -105,6 +122,7 @@ auto parse_elf(const std::string& elf_path) -> ElfSymbols {
 int main(int argc, char* argv[]) {
   std::string elf_path;
   std::string log_path;
+  FileNames file_names;
 
   for (int i = 1; i < argc; ++i) {
     std::string_view arg(argv[i]);
@@ -112,11 +130,13 @@ int main(int argc, char* argv[]) {
       elf_path = argv[++i];
     } else if (arg == "--log" && i + 1 < argc) {
       log_path = argv[++i];
+    } else if (arg == "--src" && i + 1 < argc) {
+      add_sources(file_names, argv[++i]);
     }
   }
 
   if (elf_path.empty()) {
-    std::cerr << "Usage: decoder --elf <binary_elf> [--log <binary_log_file>]" << std::endl;
+    std::cerr << "Usage: decoder --elf <binary_elf> [--src <source_dir>]... [--log <binary_log_file>]" << std::endl;
     return 1;
   }
 
@@ -142,23 +162,44 @@ int main(int argc, char* argv[]) {
       break;
     }
 
+    header.log_id = sb::logger::wire::little_endian(header.log_id);
+    header.file_hash = sb::logger::wire::little_endian(header.file_hash);
+    header.line = sb::logger::wire::little_endian(header.line);
+    header.payload_len = sb::logger::wire::little_endian(header.payload_len);
+
     std::vector<char> payload(header.payload_len);
     if (header.payload_len > 0) {
       input->read(payload.data(), header.payload_len);
+      if (input->gcount() < header.payload_len) {
+        break;
+      }
+    }
+    std::string_view arguments(payload.data(), payload.size());
+
+    const uintptr_t log_id = header.log_id;
+    const auto it = elf_symbols.metadata.find(log_id);
+    const bool known = it != elf_symbols.metadata.end();
+
+    std::string stamp;
+    if (known && (it->second.flags & sb::logger::wire::kHasTimestamp) != 0 && arguments.size() >= sizeof(uint32_t)) {
+      uint32_t ms = 0;
+      std::memcpy(&ms, arguments.data(), sizeof(ms));
+      ms = sb::logger::wire::little_endian(ms);
+      stamp = std::format("[{:>6}.{:03}] ", ms / 1000, ms % 1000);
+      arguments.remove_prefix(sizeof(ms));
     }
 
-    const std::string decoded = sb::logger::tools::decode_payload(
-        std::string_view(payload.data(), payload.size()), elf_symbols.str_table);
+    const std::string decoded = sb::logger::tools::decode_payload(arguments, elf_symbols.str_table);
+    const auto name = file_names.find(header.file_hash);
+    const std::string file =
+        name != file_names.end() ? name->second : std::format("#{:08x}", header.file_hash);
 
-    uintptr_t log_id = header.log_id;
-    auto it = elf_symbols.metadata.find(log_id);
-
-    if (it != elf_symbols.metadata.end()) {
-      const auto& meta = it->second;
-      std::cout << "[" << meta.domain << "] [" << meta.level << "] "
-                << meta.file << ":" << meta.line << " -> " << decoded << std::endl;
+    if (known) {
+      std::cout << stamp << "[" << it->second.domain << "] [" << it->second.level << "] " << file << ":" << header.line
+                << " -> " << decoded << std::endl;
     } else {
-      std::cout << "[UNKNOWN_ID: 0x" << std::hex << log_id << std::dec << "] " << decoded << std::endl;
+      std::cout << "[UNKNOWN_ID: 0x" << std::hex << log_id << std::dec << "] " << file << ":" << header.line << " -> "
+                << decoded << std::endl;
     }
   }
 

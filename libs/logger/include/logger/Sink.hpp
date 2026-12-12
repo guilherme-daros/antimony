@@ -53,11 +53,15 @@ struct Text {
   using Clock = ClockT;
 };
 
+// What a binary record says about time.
+enum class Stamp { None, Uptime };
+
 // Call site ids and raw arguments, turned into text on the host.
+template <Stamp StampV = Stamp::None>
 struct Binary {
   static constexpr Category category = Category::Encoding;
   static constexpr bool binary = true;
-  using Clock = Timestamp;  // unused: binary records carry no time yet
+  static constexpr Stamp stamp = StampV;
 };
 
 // --- Record size ---

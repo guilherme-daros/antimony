@@ -9,7 +9,7 @@ TEST(DeferTest, BinaryPacketGeneration) {
   using namespace sb::logger::literals;
   constexpr const char* log_filename = "test_defer_output.bin";
 
-  using DeferLogger = sb::logger::Logger<"TestDeferDomain", sb::logger::Sink<sb::logger::File<"test_defer_output.bin">, sb::logger::Binary>>;
+  using DeferLogger = sb::logger::Logger<"TestDeferDomain", sb::logger::Sink<sb::logger::File<"test_defer_output.bin">, sb::logger::Binary<>>>;
   DeferLogger::logging_level = sb::logger::Level::Debug;
 
   DeferLogger::Info() << "Binary deferred string "_d << 999;
@@ -52,7 +52,7 @@ TEST(DeferTest, AsyncDeferComposition) {
   using namespace sb::logger::literals;
   constexpr const char* log_filename = "test_async_defer_output.bin";
 
-  using AsyncDeferLogger = sb::logger::Logger<"AsyncDeferDomain", sb::logger::Sink<sb::logger::File<"test_async_defer_output.bin">, sb::logger::Async<>, sb::logger::Binary>>;
+  using AsyncDeferLogger = sb::logger::Logger<"AsyncDeferDomain", sb::logger::Sink<sb::logger::File<"test_async_defer_output.bin">, sb::logger::Async<>, sb::logger::Binary<>>>;
   AsyncDeferLogger::logging_level = sb::logger::Level::Info;
 
   AsyncDeferLogger::Info() << "Async + Defer composition string "_d << 777;
@@ -171,28 +171,40 @@ TEST(DeferTest, DeferredLiteralWorksWithStandardOstream) {
 TEST(DeferTest, RecordsCallSite) {
   constexpr const char* log_filename = "test_defer_location.bin";
   std::filesystem::remove(log_filename);
-  using SiteLogger = sb::logger::Logger<"SiteDomain", sb::logger::Sink<sb::logger::File<"test_defer_location.bin">, sb::logger::Binary>>;
+  using SiteLogger = sb::logger::Logger<"SiteDomain", sb::logger::Sink<sb::logger::File<"test_defer_location.bin">,
+                                                                       sb::logger::Binary<>>>;
+  using StampedLogger = sb::logger::Logger<
+      "Stamped", sb::logger::Sink<sb::logger::File<"test_defer_location.bin">,
+                                  sb::logger::Binary<sb::logger::Stamp::Uptime>>>;
 
   const uint32_t first_line = __LINE__ + 1;
-  SB_LOG(SiteLogger, Info) << 1;
-  SB_LOG(SiteLogger, Info) << 2;
-  SiteLogger::Info() << 3;
+  SiteLogger::Info() << 1;
+  SiteLogger::Info() << std::hex << 255 << ' ' << std::dec << 255;
+  StampedLogger::Info() << 3;
 
   std::ifstream in(log_filename, std::ios::binary);
-  const auto next_entry = [&in]() -> const sb::logger::wire::MetadataEntry& {
+  std::string payload;
+  const auto next = [&in, &payload] {
     sb::logger::wire::PacketHeader header{};
     in.read(reinterpret_cast<char*>(&header), sizeof(header));
-    in.ignore(header.payload_len);
-    return __start_sb_defmt[header.log_id];
+    payload.assign(header.payload_len, '\0');
+    in.read(payload.data(), header.payload_len);
+    return header;
   };
 
-  const auto& first = next_entry();
-  EXPECT_STREQ(first.file, "TestDefer.cpp");
+  const auto first = next();
+  EXPECT_EQ(first.file_hash, sb::logger::wire::file_hash("TestDefer.cpp"));
   EXPECT_EQ(first.line, first_line);
-  EXPECT_EQ(next_entry().line, first_line + 1);
-  const auto& plain = next_entry();
-  EXPECT_STREQ(plain.file, "?");
-  EXPECT_EQ(plain.line, 0U);
+  EXPECT_EQ(__start_sb_defmt[first.log_id].flags, 0);
+
+  const auto second = next();
+  EXPECT_EQ(second.line, first_line + 1);
+  EXPECT_EQ(second.log_id, first.log_id);  // one metadata entry per domain and level
+  EXPECT_EQ(sb::logger::tools::decode_payload(payload), "ff 255");
+
+  const auto third = next();
+  EXPECT_EQ(__start_sb_defmt[third.log_id].flags, sb::logger::wire::kHasTimestamp);
+  EXPECT_EQ(sb::logger::tools::decode_payload(std::string_view{payload}.substr(4)), "3");
 
   std::filesystem::remove(log_filename);
 }

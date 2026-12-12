@@ -58,14 +58,12 @@ using Link = sb::logger::Sink<Board, Uart, sb::logger::Async<4096>>;
 Link::poll();
 ```
 
-For binary logging (`sb::logger::Sink<sb::logger::Binary>` + `"..."_d`), log through `SB_LOG` so the call site is recorded (a plain `Info()` call decodes as `?:0`):
-```cpp
-SB_LOG(DeferLogger, Info) << "Deferred log entry string "_d << 100;
-```
-Then pipe the output through `decoder`:
+For binary logging (`sb::logger::Sink<sb::logger::Binary<>>` + `"..."_d`), the device sends ids and raw arguments, and `decoder` turns them back into text:
 ```bash
-./my_app_stripped | ./decoder --elf ./my_app
+./my_app_stripped | ./decoder --elf ./my_app --src ./src
 ```
+The call site travels as a hash of the file name and a line number, so no path is in the binary. `--src` (repeatable) gives the decoder the names behind the hashes; without it they show as `#1a2b3c4d:42`. `Binary<sb::logger::Stamp::Uptime>` adds a timestamp.
+
 (Both a prebuilt Linux `x86_64` `decoder` binary and standalone `decoder.cpp` source are included in the release zip.)
 
 Listeners should call `Listen::StopListening()` in their destructor (after `Listen::Wait()` if queued notifications must still be delivered). It waits for callbacks running on other threads, which `~Listen` alone cannot do before your members are destroyed:

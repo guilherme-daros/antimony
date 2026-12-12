@@ -7,6 +7,7 @@
 #include <source_location>
 #include <string_view>
 
+#include "CallSite.hpp"
 #include "Level.hpp"
 #include "Record.hpp"
 #include "Sink.hpp"
@@ -53,28 +54,45 @@ class Logger {
                 "Logger: the second argument must be a sink. Wrap options in one: Logger<\"x\", Sink<File<\"a.log\">>>");
 
   static constexpr bool is_binary = SinkT::Encoding::binary;
+  static constexpr bool stamped = [] {
+    if constexpr (is_binary) {
+      return SinkT::Encoding::stamp != Stamp::None;
+    } else {
+      return false;
+    }
+  }();
   static_assert(!is_binary || Domain.size() < sizeof(wire::MetadataEntry::domain),
                 "Logger: the domain does not fit in the metadata of a binary record");
 
-  template <Level level_v, types::StringLiteral file_v, uint32_t line_v>
+  template <Level level_v>
   class LogImpl {
     using Platform = typename SinkT::Platform;
     using Stream = typename detail::TextStreamFor<Platform>::type;
 
    public:
-    explicit LogImpl(const uint64_t id, std::string_view path = {})
+    // A text record: the line starts with everything that comes before the message.
+    LogImpl(const uint64_t id, std::string_view path)
+      requires(!is_binary)
         : enabled_(logging_level.load(std::memory_order_relaxed) >= level_v), stream_(record_) {
       SinkT::open();
-      if (!enabled_) {
-        return;
-      }
-      if constexpr (is_binary) {
-        encode::begin_packet(record_);
-      } else {
+      if (enabled_) {
         using Clock = typename SinkT::Encoding::Clock;
         char time[24];
         encode::write_prefix(record_, Clock::template now<Platform>(time), Clock::width, id, Domain.view(), level_v,
                              encode::file_name(path));
+      }
+    }
+
+    // A binary record: space for the header, which the destructor fills in.
+    explicit LogImpl(const CallSite site)
+      requires(is_binary)
+        : enabled_(logging_level.load(std::memory_order_relaxed) >= level_v), stream_(record_), site_(site) {
+      SinkT::open();
+      if (enabled_) {
+        encode::begin_packet(record_);
+        if constexpr (stamped) {
+          encode::write_timestamp(record_, static_cast<uint32_t>(Platform::uptime_ms()));
+        }
       }
     }
 
@@ -87,8 +105,8 @@ class Logger {
       }
 
       if constexpr (is_binary) {
-        using Meta = encode::LogMetadata<Domain, level_v, file_v, line_v>;
-        encode::finish_packet(record_, encode::log_id(Meta::entry_ptr()));
+        using Meta = encode::LogMetadata<Domain, level_v, stamped ? wire::kHasTimestamp : uint8_t{0}>;
+        encode::finish_packet(record_, encode::log_id(Meta::entry_ptr()), site_.file_hash, site_.line);
       } else {
         encode::finish_line(record_);
       }
@@ -110,9 +128,12 @@ class Logger {
 #if SB_LOGGER_OS
     // std::hex and friends are overloaded names, so they need a parameter type to be picked.
     auto operator<<(std::ios_base& (*manipulator)(std::ios_base&)) -> LogImpl& {
-      static_assert(!is_binary, "Binary logs cannot take stream manipulators yet");
       if (enabled_) {
-        stream_.put(manipulator);
+        if constexpr (is_binary) {
+          encode::write_base(record_, manipulator);
+        } else {
+          stream_.put(manipulator);
+        }
       }
       return *this;
     }
@@ -122,27 +143,27 @@ class Logger {
     Record<SinkT::max_record> record_;
     const bool enabled_;
     Stream stream_;
+    CallSite site_{};
   };
 
   template <Level level_v>
   static constexpr bool compiled_in = SinkT::enabled && level_v <= Floor;
 
-  // Text records take the caller's location at run time. An explicit file_v (see SB_LOG) takes precedence.
-  template <Level level_v, types::StringLiteral file_v, uint32_t line_v>
+  // A text record takes the caller's file name at run time.
+  template <Level level_v>
   static auto text_line(uint64_t id, const std::source_location& loc) {
     if constexpr (compiled_in<level_v>) {
-      const std::string_view path = file_v.view() == "?" ? std::string_view{loc.file_name()} : file_v.view();
-      return LogImpl<level_v, file_v, line_v>(id, path);
+      return LogImpl<level_v>(id, loc.file_name());
     } else {
       return detail::NullLine{};
     }
   }
 
-  // Binary records need the location at compile time: use SB_LOG, otherwise it is recorded as "?:0".
-  template <Level level_v, types::StringLiteral file_v, uint32_t line_v>
-  static auto binary_line(uint64_t id) {
+  // A binary record carries the call site as integers fixed at compile time.
+  template <Level level_v>
+  static auto binary_line(CallSite site) {
     if constexpr (compiled_in<level_v>) {
-      return LogImpl<level_v, file_v, line_v>(id);
+      return LogImpl<level_v>(site);
     } else {
       return detail::NullLine{};
     }
@@ -155,19 +176,17 @@ class Logger {
 
   static void flush() { SinkT::flush(); }
 
-#define SB_LOGGER_LEVEL_FUNCTIONS(NAME)                                                                  \
-  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>                                      \
-  static auto NAME(const uint64_t id = context_id(),                                                     \
-                   const std::source_location loc = std::source_location::current())                      \
-    requires(!is_binary)                                                                                 \
-  {                                                                                                      \
-    return text_line<Level::NAME, file_v, line_v>(id, loc);                                              \
-  }                                                                                                      \
-  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>                                      \
-  static auto NAME(const uint64_t id = context_id())                                                     \
-    requires(is_binary)                                                                                  \
-  {                                                                                                      \
-    return binary_line<Level::NAME, file_v, line_v>(id);                                                 \
+#define SB_LOGGER_LEVEL_FUNCTIONS(NAME)                                                                 \
+  static auto NAME(const uint64_t id = context_id(),                                                    \
+                   const std::source_location loc = std::source_location::current())                    \
+    requires(!is_binary)                                                                                \
+  {                                                                                                     \
+    return text_line<Level::NAME>(id, loc);                                                             \
+  }                                                                                                     \
+  static auto NAME(const CallSite site = CallSite::current())                                           \
+    requires(is_binary)                                                                                 \
+  {                                                                                                     \
+    return binary_line<Level::NAME>(site);                                                              \
   }
 
   SB_LOGGER_LEVEL_FUNCTIONS(Debug)
@@ -178,8 +197,5 @@ class Logger {
 };
 
 }  // namespace sb::logger
-
-// Logs with the call site fixed at compile time, which binary sinks need: SB_LOG(MyLogger, Info) << "..."_d;
-#define SB_LOG(logger, level, ...) logger::template level<__FILE__, __LINE__>(__VA_ARGS__)
 
 #endif  // SB_LOGGER_LOGGER_HPP

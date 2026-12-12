@@ -14,6 +14,7 @@
 #include "types/StringLiteral.hpp"
 
 #if SB_LOGGER_OS
+#include <ios>
 #include <ostream>
 #endif
 
@@ -51,15 +52,10 @@ struct DeferredStringStorage {
   }
 };
 
-template <types::StringLiteral domain, Level level, types::StringLiteral file, uint32_t line>
+template <types::StringLiteral domain, Level level, uint8_t flags>
 struct LogMetadata {
   static auto entry_ptr() noexcept -> const MetadataEntry* {
-    SB_DEFMT_SECTION static constexpr MetadataEntry entry{
-        domain.data,
-        to_string(level),
-        file.data,
-        line
-    };
+    SB_DEFMT_SECTION static constexpr MetadataEntry entry{domain.view(), to_string(level), flags};
     return &entry;
   }
 };
@@ -77,7 +73,8 @@ inline void write_value(RecordBuffer& record, ArgType tag, const T& value) {
     return;
   }
   record.append(static_cast<char>(tag));
-  record.append(std::string_view{reinterpret_cast<const char*>(&value), sizeof(T)});
+  const T wire_value = wire::little_endian(value);
+  record.append(std::string_view{reinterpret_cast<const char*>(&wire_value), sizeof(T)});
 }
 
 inline void write_string(RecordBuffer& record, std::string_view text) {
@@ -90,7 +87,8 @@ inline void write_string(RecordBuffer& record, std::string_view text) {
   const bool cut = text.size() > room;
   const auto length = static_cast<uint16_t>(cut ? room : text.size());
   record.append(static_cast<char>(ArgType::String));
-  record.append(std::string_view{reinterpret_cast<const char*>(&length), sizeof(length)});
+  const uint16_t wire_length = wire::little_endian(length);
+  record.append(std::string_view{reinterpret_cast<const char*>(&wire_length), sizeof(wire_length)});
   record.append(text.substr(0, length));
   if (cut) {
     record.mark_truncated();
@@ -153,10 +151,9 @@ inline void serialize_arg(RecordBuffer& record, const T& val) {
     } else {
       write_value(record, ArgType::UInt64, static_cast<uint64_t>(val));
     }
-  } else if constexpr (std::is_pointer_v<Decayed> && !std::is_function_v<std::remove_pointer_t<Decayed>>) {
+  } else if constexpr (std::is_pointer_v<Decayed>) {
     write_value(record, ArgType::Pointer, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(val)));
   } else {
-    static_assert(!std::is_function_v<Decayed>, "Binary logs cannot take stream manipulators yet");
     Record<Scratch> rendered;
     Text text{rendered};
     text.put(val);
@@ -173,18 +170,42 @@ inline auto log_id(const MetadataEntry* entry) -> uint32_t {
       (reinterpret_cast<uintptr_t>(entry) - reinterpret_cast<uintptr_t>(__start_sb_defmt)) / sizeof(MetadataEntry));
 }
 
+// The milliseconds that a timestamped record starts with.
+inline void write_timestamp(RecordBuffer& record, uint32_t ms) {
+  const uint32_t wire_ms = wire::little_endian(ms);
+  record.append(std::string_view{reinterpret_cast<const char*>(&wire_ms), sizeof(wire_ms)});
+}
+
+#if SB_LOGGER_OS
+// std::hex, std::dec and std::oct change how the integers after them are shown. Other manipulators have no effect.
+inline void write_base(RecordBuffer& record, std::ios_base& (*manipulator)(std::ios_base&)) {
+  std::ios probe{nullptr};
+  probe.unsetf(std::ios_base::basefield);
+  manipulator(probe);
+  const auto base = probe.flags() & std::ios_base::basefield;
+  if (base == std::ios_base::hex) {
+    write_value(record, ArgType::Base, uint8_t{16});
+  } else if (base == std::ios_base::oct) {
+    write_value(record, ArgType::Base, uint8_t{8});
+  } else if (base == std::ios_base::dec) {
+    write_value(record, ArgType::Base, uint8_t{10});
+  }
+}
+#endif
+
 // A record starts with space for the header, which is filled in once the arguments are known.
 inline void begin_packet(RecordBuffer& record) {
   constexpr char empty[sizeof(PacketHeader)] = {};
   record.append(std::string_view{empty, sizeof(empty)});
 }
 
-inline void finish_packet(RecordBuffer& record, uint32_t id) {
+inline void finish_packet(RecordBuffer& record, uint32_t id, uint32_t file_hash, uint32_t line) {
   if (record.truncated()) {
     const char tag = static_cast<char>(ArgType::Truncated);
     record.overwrite_end({&tag, 1});
   }
-  const PacketHeader header{id, static_cast<uint16_t>(record.size() - sizeof(PacketHeader))};
+  const PacketHeader header{wire::little_endian(id), wire::little_endian(file_hash), wire::little_endian(line),
+                            wire::little_endian(static_cast<uint16_t>(record.size() - sizeof(PacketHeader)))};
   std::memcpy(record.data(), &header, sizeof(header));
 }
 

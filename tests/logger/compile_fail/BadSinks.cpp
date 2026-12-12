@@ -9,13 +9,13 @@ using L = Logger<"x", Sink<Typo>>;
 #elif defined(TWO_TRANSPORTS)
 using L = Logger<"x", Sink<File<"a">, File<"b">>>;
 #elif defined(TWO_ENCODINGS)
-using L = Logger<"x", Sink<Text<>, Binary>>;
+using L = Logger<"x", Sink<Text<>, Binary<>>>;
 #elif defined(TWO_DELIVERIES)
 using L = Logger<"x", Sink<Buffered<16>, Async<>>>;
 #elif defined(OPTION_WITHOUT_SINK)
 using L = Logger<"x", File<"a">>;
 #elif defined(LONG_DOMAIN)
-using L = Logger<"a-domain-name-that-is-longer-than-31-characters", Sink<Binary>>;
+using L = Logger<"a-domain-name-that-is-longer-than-31-characters", Sink<Binary<>>>;
 #elif defined(EMPTY_BUFFER)
 using L = Logger<"x", Sink<Buffered<0>>>;
 #elif defined(SMALL_QUEUE)

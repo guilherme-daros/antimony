@@ -4,6 +4,7 @@
 // Host only: turns the arguments of a binary record back into text.
 #include <cstdint>
 #include <cstring>
+#include <iomanip>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -23,6 +24,7 @@ inline auto decode_payload(std::string_view payload, std::string_view str_table 
       return false;
     }
     std::memcpy(&dst, payload.data() + offset, sizeof(T));
+    dst = wire::little_endian(dst);
     offset += sizeof(T);
     return true;
   };
@@ -170,6 +172,15 @@ inline auto decode_payload(std::string_view payload, std::string_view str_table 
         } else {
           out << "<unknown str 0x" << std::hex << str_id << std::dec << ">";
         }
+        break;
+      }
+      case ArgType::Base: {
+        uint8_t base = 0;
+        if (!read_val(base)) {
+          out << "<truncated base>";
+          return out.str();
+        }
+        out << std::setbase(base);
         break;
       }
       case ArgType::Truncated: {
