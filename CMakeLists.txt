@@ -87,6 +87,7 @@ if(ANTIMONY_BUILD_TOOLS)
   add_executable(decoder libs/logger/tools/decoder.cpp)
   target_link_libraries(decoder PRIVATE sb::logger)
 endif()
+include(cmake/SbLoggerDictionary.cmake)
 
 # --- Examples ---
 if(ANTIMONY_BUILD_EXAMPLES)

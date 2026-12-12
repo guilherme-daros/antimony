@@ -255,6 +255,9 @@ domain and level. `decoder --src` resolves file names until the dictionary arriv
 before the first record and then every `ResendMs` (5 s), and `Serial<Port>` sends over your own port. The decoder
 refuses another build and marks records `[unverified]` until the IDs are known to match.
 
+**Phase 6 is done.** `decoder --write-dict` turns a program (ELF32 or ELF64) and its sources into a dictionary,
+`decoder --dict` decodes with it, and `sb_logger_add_dictionary()` does the first in CMake. `--elf` decoding is kept.
+
 ## 8. Assumptions
 
 Taken from our discussion; correct any that are wrong.

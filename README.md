@@ -62,7 +62,16 @@ For binary logging (`sb::logger::Sink<sb::logger::Binary<>>` + `"..."_d`), the d
 ```bash
 ./my_app_stripped | ./decoder --elf ./my_app --src ./src
 ```
-The call site travels as a hash of the file name and a line number, so no path is in the binary. `--src` (repeatable) gives the decoder the names behind the hashes; without it they show as `#1a2b3c4d:42`. `Binary<sb::logger::Stamp::Uptime>` adds a timestamp.
+The call site travels as a hash of the file name and a line number, so no path is in the binary. `--src` (repeatable) gives the decoder the names behind the hashes; without it they show as `#1a2b3c4d:42`.
+
+Instead of keeping the program and its sources, keep a dictionary file for each build:
+```bash
+./decoder --elf ./my_app --src ./src --write-dict my_app.sbdict
+./decoder --dict my_app.sbdict --log device.bin
+```
+In CMake, `sb_logger_add_dictionary(my_app SOURCES src)` (from `cmake/SbLoggerDictionary.cmake`) writes it after every link. 32- and 64-bit little-endian ELF files are read.
+
+`Binary<sb::logger::Stamp::Uptime>` adds a timestamp.
 
 A binary stream is COBS-framed with a CRC-16, so a reader can join at any point, for example on a serial port. The sender names its build before the first record and every 5 seconds of logging after that (`Binary<Stamp, ResendMs>`); the decoder refuses records from another build, and marks those it cannot yet check as `[unverified]`. Link with `-Wl,--build-id`. To send over your own port:
 ```cpp
