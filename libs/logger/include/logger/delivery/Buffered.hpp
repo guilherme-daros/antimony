@@ -18,8 +18,10 @@ class Buffered {
       flush_at_exit();
     }
     const platform::Guard guard{Link::lock};
-    std::memcpy(buffer_ + used_, record.data(), record.size());  // fits: used_ < Size on entry
-    used_ += record.size();
+    Link::frame(record, [](std::string_view bytes) {
+      std::memcpy(buffer_ + used_, bytes.data(), bytes.size());  // fits: used_ < Size on entry
+      used_ += bytes.size();
+    });
     if (used_ >= Size) {
       write_buffer();
     }
@@ -50,7 +52,7 @@ class Buffered {
     } flusher;
   }
 
-  static inline char buffer_[Size + MaxRecord];
+  static inline char buffer_[Size + Link::max_output(MaxRecord)];
   static inline std::size_t used_ = 0;
 };
 

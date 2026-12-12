@@ -20,6 +20,9 @@ using L = Logger<"a-domain-name-that-is-longer-than-31-characters", Sink<Binary<
 using L = Logger<"x", Sink<Buffered<0>>>;
 #elif defined(SMALL_QUEUE)
 using L = Logger<"x", Sink<Async<64>>>;
+#elif defined(BAD_PORT)
+struct NoWrite {};
+using L = Logger<"x", Sink<Serial<NoWrite>>>;
 #else
 using L = Logger<"x">;  // proves that the file itself compiles
 #endif

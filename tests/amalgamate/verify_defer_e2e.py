@@ -43,6 +43,19 @@ def main() -> int:
             print(f"FAIL ({binary}): Decoded lines do not name the call site:\n{out}", file=sys.stderr)
             return 1
 
+        if "build ID matches" not in out or "[unverified]" in out:
+            print(f"FAIL ({binary}): Build ID was not confirmed:\n{out}", file=sys.stderr)
+            return 1
+
+    # The decoder is some other build: it must not decode records against it.
+    app = subprocess.run([args.elf], capture_output=True, check=True)
+    wrong = subprocess.run(
+        [args.decoder, "--elf", args.decoder], input=app.stdout, capture_output=True, check=True
+    ).stdout.decode("utf-8")
+    if "build ID mismatch" not in wrong or "[DeferApp]" in wrong:
+        print(f"FAIL: A different build was not refused:\n{wrong}", file=sys.stderr)
+        return 1
+
     print("PASS: DeferApp_stripped has zero leaked strings and decodes identically via standalone decoder.")
     return 0
 

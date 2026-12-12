@@ -8,6 +8,7 @@
 #include <sstream>
 #include <string>
 
+#include "Frames.hpp"
 #include "logger/Logger.hpp"
 
 namespace {
@@ -95,7 +96,10 @@ TEST(GoldenTextTest, FilteredRecordsWriteNothing) {
 namespace {
 
 // header: log_id, file hash, line, payload length, all little-endian. The log_id depends on the link.
-auto payload_of(const std::string& stream) -> std::string {
+auto payload_of(const std::string& written) -> std::string {
+  const auto records = test::records_in(written);
+  EXPECT_EQ(records.size(), 1U);
+  const std::string stream = records.empty() ? std::string{} : records.front();
   EXPECT_GE(stream.size(), 14U);
   const auto byte = [&stream](std::size_t i) { return static_cast<std::uint32_t>(static_cast<unsigned char>(stream[i])); };
   const auto u32 = [&byte](std::size_t i) { return byte(i) | byte(i + 1) << 8 | byte(i + 2) << 16 | byte(i + 3) << 24; };
@@ -134,6 +138,6 @@ TEST(GoldenBinaryTest, BufferedRecordsWaitForFlush) {
   L::Info() << 1;
   EXPECT_EQ(std::filesystem::file_size("golden_buffered.bin"), 0U);
   L::flush();
-  EXPECT_EQ(std::filesystem::file_size("golden_buffered.bin"), 19U);
+  EXPECT_EQ(test::records_in(read_all("golden_buffered.bin")).size(), 1U);
   std::filesystem::remove("golden_buffered.bin");
 }

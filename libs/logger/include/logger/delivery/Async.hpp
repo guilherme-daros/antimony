@@ -62,6 +62,10 @@ class Async {
   static auto dropped() -> std::size_t { return queue_.dropped(); }
 
  private:
+  static void write(std::string_view record) {
+    Link::frame(record, [](std::string_view bytes) { Link::transport.write(bytes); });
+  }
+
   static auto drain_one() -> bool {
     char record[MaxRecord];
     const std::size_t size = queue_.pop(record);
@@ -70,11 +74,11 @@ class Async {
     }
     if constexpr (Platform::has_threads) {
       const platform::Guard guard{Link::lock};  // other sinks may write to the same transport
-      Link::transport.write({record, size});
+      write({record, size});
     } else {
       // Not under the lock: it may mask interrupts, and a transmission is slow. poll() is the only writer, so do not
       // give this transport a Direct or Buffered sink as well.
-      Link::transport.write({record, size});
+      write({record, size});
     }
     return true;
   }

@@ -29,6 +29,7 @@ if(ANTIMONY_BUILD_TESTS)
     logger/TestDisable.cpp
     logger/TestSink.cpp
     logger/TestRecord.cpp
+    logger/TestSerial.cpp
     logger/TestAsync.cpp
     logger/TestDefer.cpp
     logger/TestGolden.cpp
@@ -57,6 +58,7 @@ if(ANTIMONY_BUILD_TESTS)
   add_compile_fail_test(long-domain LONG_DOMAIN "does not fit in the metadata")
   add_compile_fail_test(empty-buffer EMPTY_BUFFER "Size must be at least 1 byte")
   add_compile_fail_test(small-queue SMALL_QUEUE "the queue is too small for one record")
+  add_compile_fail_test(bad-port BAD_PORT "Port needs static void write")
 
   add_executable(sb-event-tests event/TestEvent.cpp)
   target_link_libraries(sb-event-tests PRIVATE sb::event gtest_main)

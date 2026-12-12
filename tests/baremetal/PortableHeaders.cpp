@@ -2,6 +2,7 @@
 #include "logger/Logger.hpp"
 
 #include <cstddef>
+#include <span>
 #include <string_view>
 
 using namespace sb::logger;
@@ -11,6 +12,10 @@ namespace {
 struct Uart {
   static void write(std::string_view) {}
   static void flush() {}
+};
+
+struct Port {
+  static void write(std::span<const std::byte>) {}
 };
 
 struct Board {
@@ -27,6 +32,7 @@ struct Board {
 using Lines = Sink<Board, Uart, Text<Uptime>>;
 using Packets = Sink<Board, Uart, Binary<>, Async<1024>, MaxRecord<160>>;
 using Batched = Sink<Board, Uart, Buffered<256>>;
+using Link = Sink<Board, Serial<Port>, Binary<Stamp::Uptime>, Async<1024>>;
 
 }  // namespace
 
@@ -41,6 +47,8 @@ auto exercise(int value, float ratio, const char* name) -> std::size_t {
   Logger<"stamped", Sink<Board, Uart, Binary<Stamp::Uptime>>>::Warning() << value;
   Logger<"batched", Batched>::Info() << value;
   Logger<"off", NullSink>::Info() << value;
+  Logger<"serial", Link>::Info() << value;
+  Link::poll();
   Batched::flush();
   return Packets::poll() + Packets::dropped();
 }

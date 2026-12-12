@@ -1,9 +1,25 @@
 #include <gtest/gtest.h>
+#include <cstring>
+#include <utility>
 #include <filesystem>
 #include <fstream>
 
 #include "Decode.hpp"
+#include "Frames.hpp"
 #include "logger/Logger.hpp"
+
+namespace {
+auto read_all(const char* path) -> std::string {
+  std::ifstream in(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+}
+
+auto split(const std::string& record) -> std::pair<sb::logger::wire::PacketHeader, std::string> {
+  sb::logger::wire::PacketHeader header{};
+  std::memcpy(&header, record.data(), sizeof(header));
+  return {header, record.substr(sizeof(header))};
+}
+}  // namespace
 
 TEST(DeferTest, BinaryPacketGeneration) {
   using namespace sb::logger::literals;
@@ -21,18 +37,10 @@ TEST(DeferTest, BinaryPacketGeneration) {
   const std::string_view str_table(__start_sb_defmt_str,
                                    static_cast<size_t>(__stop_sb_defmt_str - __start_sb_defmt_str));
 
-  std::ifstream in(log_filename, std::ios::binary);
-  ASSERT_TRUE(in.is_open());
-
-  sb::logger::wire::PacketHeader hdr1{};
-  ASSERT_TRUE(static_cast<bool>(in.read(reinterpret_cast<char*>(&hdr1), sizeof(hdr1))));
-  std::string payload1(hdr1.payload_len, '\0');
-  ASSERT_TRUE(static_cast<bool>(in.read(payload1.data(), hdr1.payload_len)));
-
-  sb::logger::wire::PacketHeader hdr2{};
-  ASSERT_TRUE(static_cast<bool>(in.read(reinterpret_cast<char*>(&hdr2), sizeof(hdr2))));
-  std::string payload2(hdr2.payload_len, '\0');
-  ASSERT_TRUE(static_cast<bool>(in.read(payload2.data(), hdr2.payload_len)));
+  const auto records = test::records_in(read_all(log_filename));
+  ASSERT_EQ(records.size(), 2U);
+  const auto [hdr1, payload1] = split(records[0]);
+  const auto [hdr2, payload2] = split(records[1]);
 
   // 1B tag + 4B str_id + 1B tag + 4B int32 = 10 bytes (no string bytes on the wire)
   EXPECT_EQ(hdr1.payload_len, 10U);
@@ -63,11 +71,9 @@ TEST(DeferTest, AsyncDeferComposition) {
   const std::string_view str_table(__start_sb_defmt_str,
                                    static_cast<size_t>(__stop_sb_defmt_str - __start_sb_defmt_str));
 
-  std::ifstream in(log_filename, std::ios::binary);
-  sb::logger::wire::PacketHeader hdr{};
-  ASSERT_TRUE(static_cast<bool>(in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr))));
-  std::string payload(hdr.payload_len, '\0');
-  ASSERT_TRUE(static_cast<bool>(in.read(payload.data(), hdr.payload_len)));
+  const auto records = test::records_in(read_all(log_filename));
+  ASSERT_EQ(records.size(), 1U);
+  const auto [hdr, payload] = split(records[0]);
 
   EXPECT_EQ(hdr.payload_len, 10U);
   EXPECT_EQ(sb::logger::tools::decode_payload(payload, str_table),
@@ -182,13 +188,13 @@ TEST(DeferTest, RecordsCallSite) {
   SiteLogger::Info() << std::hex << 255 << ' ' << std::dec << 255;
   StampedLogger::Info() << 3;
 
-  std::ifstream in(log_filename, std::ios::binary);
+  const auto records = test::records_in(read_all(log_filename));
+  ASSERT_EQ(records.size(), 3U);
+  std::size_t at = 0;
   std::string payload;
-  const auto next = [&in, &payload] {
-    sb::logger::wire::PacketHeader header{};
-    in.read(reinterpret_cast<char*>(&header), sizeof(header));
-    payload.assign(header.payload_len, '\0');
-    in.read(payload.data(), header.payload_len);
+  const auto next = [&] {
+    auto [header, arguments] = split(records[at++]);
+    payload = std::move(arguments);
     return header;
   };
 

@@ -251,6 +251,10 @@ plan:
 `Binary<Stamp::Uptime>` adds a timestamp, and `std::hex`, `std::dec` and `std::oct` work. Metadata is one entry per
 domain and level. `decoder --src` resolves file names until the dictionary arrives.
 
+**Phase 5 is done.** A binary stream is COBS-framed with a CRC-16 and protocol version 2, the build ID is announced
+before the first record and then every `ResendMs` (5 s), and `Serial<Port>` sends over your own port. The decoder
+refuses another build and marks records `[unverified]` until the IDs are known to match.
+
 ## 8. Assumptions
 
 Taken from our discussion; correct any that are wrong.

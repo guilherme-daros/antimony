@@ -13,7 +13,7 @@ template <typename Link>
 struct Direct {
   static void deliver(std::string_view record) {
     const platform::Guard guard{Link::lock};
-    Link::transport.write(record);
+    Link::frame(record, [](std::string_view bytes) { Link::transport.write(bytes); });
     Link::transport.flush();
   }
 

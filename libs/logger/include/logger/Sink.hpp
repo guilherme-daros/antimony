@@ -12,7 +12,10 @@
 #include "logger/delivery/Buffered.hpp"
 #include "logger/delivery/Direct.hpp"
 #include "logger/encode/Clock.hpp"
+#include "logger/framing/Cobs.hpp"
+#include "logger/framing/Lines.hpp"
 #include "logger/platform/Concept.hpp"
+#include "logger/transport/Serial.hpp"
 #if SB_LOGGER_OS
 #include "logger/platform/Posix.hpp"
 #include "logger/transport/Console.hpp"
@@ -24,6 +27,7 @@ namespace sb::logger {
 enum class Category { Transport, Encoding, Delivery, Platform, RecordSize, Unknown };
 
 // --- Transports ---
+using transport::Serial;
 #if SB_LOGGER_OS
 using transport::Console;
 using transport::File;
@@ -51,17 +55,22 @@ struct Text {
   static constexpr Category category = Category::Encoding;
   static constexpr bool binary = false;
   using Clock = ClockT;
+  template <std::size_t Record>
+  using Framing = framing::Lines;
 };
 
 // What a binary record says about time.
 enum class Stamp { None, Uptime };
 
-// Call site ids and raw arguments, turned into text on the host.
-template <Stamp StampV = Stamp::None>
+// Call site ids and raw arguments, turned into text on the host. The stream is COBS-framed with a CRC, and names the
+// sending build every ResendMs.
+template <Stamp StampV = Stamp::None, std::uint32_t ResendMs = 5000>
 struct Binary {
   static constexpr Category category = Category::Encoding;
   static constexpr bool binary = true;
   static constexpr Stamp stamp = StampV;
+  template <std::size_t Record>
+  using Framing = framing::Cobs<ResendMs, Record>;
 };
 
 // --- Record size ---
@@ -155,10 +164,25 @@ inline constexpr std::size_t count_of = (std::size_t{0} + ... + (category_of<Opt
 
 // One transport and one lock per transport type, so that every sink using a transport shares them.
 template <typename T, typename P>
-struct Link {
-  using Platform = P;
+struct Shared {
   static inline T transport{};
   static inline typename P::Lock lock{};
+};
+
+// What a delivery writes through: the shared transport, and how records are framed on it.
+template <typename T, typename P, typename Framing>
+struct Link {
+  using Platform = P;
+  static constexpr T& transport = Shared<T, P>::transport;
+  static constexpr typename P::Lock& lock = Shared<T, P>::lock;
+
+  static constexpr auto max_output(std::size_t record) -> std::size_t { return Framing::max_output(record); }
+
+  // Passes the bytes that carry this record to write().
+  template <typename Write>
+  static void frame(std::string_view record, Write&& write) {
+    Framing::template emit<Shared<T, P>, P>(record, write);
+  }
 };
 
 }  // namespace detail
@@ -183,7 +207,7 @@ struct Sink {
       detail::Select<Category::RecordSize, MaxRecord<512>, Options...>::type::size;
   using DeliveryOption = typename detail::Select<Category::Delivery, Direct, Options...>::type;
   // Buffers and queues are keyed by transport and delivery, so sinks that agree on both share them.
-  using Link = detail::Link<Transport, Platform>;
+  using Link = detail::Link<Transport, Platform, typename Encoding::template Framing<max_record>>;
   using Delivery = typename DeliveryOption::template Apply<Link, max_record>;
 
   static constexpr bool enabled = true;

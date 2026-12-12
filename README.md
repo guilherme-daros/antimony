@@ -11,7 +11,7 @@ A lightweight, pure-`inline` C++23 header-only utility library collection design
 | `sb::types` | `sb_types.hpp` | `StringLiteral`, `EnumStr`, `Typename`, `Result`, `Exception`, `Singleton`, `ThreadPool` |
 | `sb::meta` | `sb_meta.hpp` | `TypeFinder`, `any_of`, `Mapping`, `match`, `if_get`, `TypeBridge`, `SparseBridge` |
 | `sb::container` | `sb_container.hpp` | `Bound`, `RingBuffer` (MPMC), `SlotMap`, `FibonacciHeap`, `ConcurrentHeap` |
-| `sb::logger` | `sb_logger.hpp` | `Logger`, `Sink` (`Console`/`File`, `Text`/`Binary` + `""_d`, `Direct`/`Buffered`/`Async`), `NullSink` |
+| `sb::logger` | `sb_logger.hpp` | `Logger`, `Sink` (`Console`/`File`/`Serial`, `Text`/`Binary` + `""_d`, `Direct`/`Buffered`/`Async`), `NullSink` |
 | `sb::event` | `sb_event.hpp` | `Listen`, `Listener`, `Notifier`, POSIX `SignalManager` |
 | Everything | `antimony.hpp` | All five libraries in a single self-contained header |
 
@@ -63,6 +63,16 @@ For binary logging (`sb::logger::Sink<sb::logger::Binary<>>` + `"..."_d`), the d
 ./my_app_stripped | ./decoder --elf ./my_app --src ./src
 ```
 The call site travels as a hash of the file name and a line number, so no path is in the binary. `--src` (repeatable) gives the decoder the names behind the hashes; without it they show as `#1a2b3c4d:42`. `Binary<sb::logger::Stamp::Uptime>` adds a timestamp.
+
+A binary stream is COBS-framed with a CRC-16, so a reader can join at any point, for example on a serial port. The sender names its build before the first record and every 5 seconds of logging after that (`Binary<Stamp, ResendMs>`); the decoder refuses records from another build, and marks those it cannot yet check as `[unverified]`. Link with `-Wl,--build-id`. To send over your own port:
+```cpp
+struct Uart { static void write(std::span<const std::byte> bytes); };
+using Link = sb::logger::Sink<sb::logger::Serial<Uart>, sb::logger::Binary<>>;
+```
+```bash
+stty -F /dev/ttyUSB0 115200 raw
+./decoder --elf ./my_app --src ./src --log /dev/ttyUSB0
+```
 
 (Both a prebuilt Linux `x86_64` `decoder` binary and standalone `decoder.cpp` source are included in the release zip.)
 

@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -16,6 +17,7 @@
 #include <vector>
 
 #include "Decode.hpp"
+#include "logger/framing/Cobs.hpp"
 #include "logger/wire/Format.hpp"
 
 namespace {
@@ -46,6 +48,7 @@ void add_sources(FileNames& names, const std::string& folder) {
 struct ElfSymbols {
   std::map<uintptr_t, Metadata> metadata;
   std::string str_table;
+  std::string build_id;
 };
 
 auto parse_elf(const std::string& elf_path) -> ElfSymbols {
@@ -82,12 +85,15 @@ auto parse_elf(const std::string& elf_path) -> ElfSymbols {
 
   const Elf64_Shdr* target_sec = nullptr;
   const Elf64_Shdr* str_sec = nullptr;
+  const Elf64_Shdr* note_sec = nullptr;
   for (size_t i = 0; i < ehdr->e_shnum; ++i) {
     const char* sec_name = shstrtab + shdr[i].sh_name;
     if (strcmp(sec_name, "sb_defmt") == 0) {
       target_sec = &shdr[i];
     } else if (strcmp(sec_name, "sb_defmt_str") == 0) {
       str_sec = &shdr[i];
+    } else if (strcmp(sec_name, ".note.gnu.build-id") == 0) {
+      note_sec = &shdr[i];
     }
   }
 
@@ -112,9 +118,51 @@ auto parse_elf(const std::string& elf_path) -> ElfSymbols {
     result.str_table.assign(static_cast<const char*>(map_addr) + str_sec->sh_offset, str_sec->sh_size);
   }
 
+  // A note: the sizes of its name and value, its type, "GNU\0", then the ID.
+  if (note_sec && note_sec->sh_size > 16 && note_sec->sh_offset + note_sec->sh_size <= static_cast<size_t>(st.st_size)) {
+    const char* note = static_cast<const char*>(map_addr) + note_sec->sh_offset;
+    uint32_t id_size = 0;
+    std::memcpy(&id_size, note + 4, sizeof(id_size));
+    if (16 + static_cast<size_t>(id_size) <= note_sec->sh_size) {
+      result.build_id.assign(note + 16, id_size);
+    }
+  }
+
   munmap(map_addr, st.st_size);
   close(fd);
   return result;
+}
+
+void print_record(sb::logger::wire::PacketHeader header, std::string_view arguments, const ElfSymbols& elf_symbols,
+                  const FileNames& file_names, std::string_view prefix) {
+  header.log_id = sb::logger::wire::little_endian(header.log_id);
+  header.file_hash = sb::logger::wire::little_endian(header.file_hash);
+  header.line = sb::logger::wire::little_endian(header.line);
+
+  const uintptr_t log_id = header.log_id;
+  const auto it = elf_symbols.metadata.find(log_id);
+  const bool known = it != elf_symbols.metadata.end();
+
+  std::string stamp;
+  if (known && (it->second.flags & sb::logger::wire::kHasTimestamp) != 0 && arguments.size() >= sizeof(uint32_t)) {
+    uint32_t ms = 0;
+    std::memcpy(&ms, arguments.data(), sizeof(ms));
+    ms = sb::logger::wire::little_endian(ms);
+    stamp = std::format("[{:>6}.{:03}] ", ms / 1000, ms % 1000);
+    arguments.remove_prefix(sizeof(ms));
+  }
+
+  const std::string decoded = sb::logger::tools::decode_payload(arguments, elf_symbols.str_table);
+  const auto name = file_names.find(header.file_hash);
+  const std::string file = name != file_names.end() ? name->second : std::format("#{:08x}", header.file_hash);
+
+  if (known) {
+    std::cout << prefix << stamp << "[" << it->second.domain << "] [" << it->second.level << "] " << file << ":"
+              << header.line << " -> " << decoded << std::endl;
+  } else {
+    std::cout << prefix << "[UNKNOWN_ID: 0x" << std::hex << log_id << std::dec << "] " << file << ":" << header.line
+              << " -> " << decoded << std::endl;
+  }
 }
 
 }  // namespace
@@ -155,53 +203,58 @@ int main(int argc, char* argv[]) {
 
   std::cout << "--- [decoder] Streaming Decoded Logs ---" << std::endl;
 
-  while (input->good() && !input->eof()) {
-    sb::logger::wire::PacketHeader header{};
-    input->read(reinterpret_cast<char*>(&header), sizeof(header));
-    if (input->gcount() < static_cast<std::streamsize>(sizeof(header))) {
-      break;
+  // Whether the sender's build matches the ELF file, as far as the stream has said.
+  enum class Sender { Unknown, Matches, Differs, Unnamed };
+  Sender sender = Sender::Unknown;
+  size_t damaged = 0;
+
+  std::string encoded;
+  while (std::getline(*input, encoded, '\0')) {
+    if (encoded.empty()) {
+      continue;
+    }
+    const auto frame = sb::logger::tools::decode_frame(encoded);
+    if (!frame) {
+      ++damaged;
+      std::cout << "--- damaged frame skipped ---" << std::endl;
+      continue;
     }
 
-    header.log_id = sb::logger::wire::little_endian(header.log_id);
-    header.file_hash = sb::logger::wire::little_endian(header.file_hash);
-    header.line = sb::logger::wire::little_endian(header.line);
-    header.payload_len = sb::logger::wire::little_endian(header.payload_len);
-
-    std::vector<char> payload(header.payload_len);
-    if (header.payload_len > 0) {
-      input->read(payload.data(), header.payload_len);
-      if (input->gcount() < header.payload_len) {
-        break;
+    if (frame->type == sb::logger::wire::FrameType::Start) {
+      if (frame->data.empty()) {
+        continue;
       }
+      if (static_cast<uint8_t>(frame->data[0]) != sb::logger::wire::kProtocolVersion) {
+        std::cerr << "[decoder] Error: the sender speaks protocol " << int{static_cast<uint8_t>(frame->data[0])}
+                  << ", this decoder " << int{sb::logger::wire::kProtocolVersion} << std::endl;
+        return 1;
+      }
+      const std::string_view id = std::string_view{frame->data}.substr(1);
+      const size_t compared = std::min(elf_symbols.build_id.size(), sb::logger::framing::kMaxBuildId);
+      const Sender now = id.empty() || compared == 0         ? Sender::Unnamed
+                         : id == elf_symbols.build_id.substr(0, compared) ? Sender::Matches
+                                                                          : Sender::Differs;
+      if (now != sender) {
+        sender = now;
+        std::cout << (now == Sender::Matches   ? "--- build ID matches " + elf_path + " ---"
+                      : now == Sender::Differs ? "--- build ID mismatch: records are skipped until it matches ---"
+                                               : "--- no build ID to compare ---")
+                  << std::endl;
+      }
+      continue;
     }
-    std::string_view arguments(payload.data(), payload.size());
 
-    const uintptr_t log_id = header.log_id;
-    const auto it = elf_symbols.metadata.find(log_id);
-    const bool known = it != elf_symbols.metadata.end();
-
-    std::string stamp;
-    if (known && (it->second.flags & sb::logger::wire::kHasTimestamp) != 0 && arguments.size() >= sizeof(uint32_t)) {
-      uint32_t ms = 0;
-      std::memcpy(&ms, arguments.data(), sizeof(ms));
-      ms = sb::logger::wire::little_endian(ms);
-      stamp = std::format("[{:>6}.{:03}] ", ms / 1000, ms % 1000);
-      arguments.remove_prefix(sizeof(ms));
+    if (sender == Sender::Differs || frame->data.size() < sizeof(sb::logger::wire::PacketHeader)) {
+      continue;
     }
-
-    const std::string decoded = sb::logger::tools::decode_payload(arguments, elf_symbols.str_table);
-    const auto name = file_names.find(header.file_hash);
-    const std::string file =
-        name != file_names.end() ? name->second : std::format("#{:08x}", header.file_hash);
-
-    if (known) {
-      std::cout << stamp << "[" << it->second.domain << "] [" << it->second.level << "] " << file << ":" << header.line
-                << " -> " << decoded << std::endl;
-    } else {
-      std::cout << "[UNKNOWN_ID: 0x" << std::hex << log_id << std::dec << "] " << file << ":" << header.line << " -> "
-                << decoded << std::endl;
-    }
+    sb::logger::wire::PacketHeader header{};
+    std::memcpy(&header, frame->data.data(), sizeof(header));
+    print_record(header, std::string_view{frame->data}.substr(sizeof(header)), elf_symbols, file_names,
+                 sender == Sender::Matches ? "" : "[unverified] ");
   }
 
+  if (damaged > 0) {
+    std::cerr << "[decoder] " << damaged << " damaged frame(s) skipped" << std::endl;
+  }
   return 0;
 }

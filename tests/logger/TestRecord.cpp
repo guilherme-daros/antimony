@@ -5,6 +5,7 @@
 #include <string>
 
 #include "Decode.hpp"
+#include "Frames.hpp"
 #include "logger/Logger.hpp"
 
 using namespace sb::logger;
@@ -91,8 +92,10 @@ TEST(RecordTest, BinaryRecordIsCutAndStillDecodes) {
 
   L::Info() << 1 << std::string(500, 'y') << 2;
 
-  ASSERT_LE(Memory::written.size(), 160U);
-  const auto decoded = tools::decode_payload(std::string_view{Memory::written}.substr(sizeof(wire::PacketHeader)));
+  const auto records = test::records_in(Memory::written);
+  ASSERT_EQ(records.size(), 1U);
+  ASSERT_LE(records[0].size(), 160U);
+  const auto decoded = tools::decode_payload(std::string_view{records[0]}.substr(sizeof(wire::PacketHeader)));
   EXPECT_TRUE(decoded.starts_with("1yyyy"));
   EXPECT_TRUE(decoded.ends_with("y<truncated>"));
 }
