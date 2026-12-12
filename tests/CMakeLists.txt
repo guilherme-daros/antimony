@@ -31,6 +31,7 @@ if(ANTIMONY_BUILD_TESTS)
     logger/TestRecord.cpp
     logger/TestSerial.cpp
     logger/TestDictionary.cpp
+    logger/TestUnlockedSend.cpp
     logger/TestAsync.cpp
     logger/TestDefer.cpp
     logger/TestGolden.cpp

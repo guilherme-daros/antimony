@@ -5,21 +5,23 @@
 #include <cstddef>
 #include <string_view>
 
-#include "logger/platform/Concept.hpp"
-
 namespace sb::logger::delivery {
 
 template <typename Link>
 struct Direct {
   static void deliver(std::string_view record) {
-    const platform::Guard guard{Link::lock};
-    Link::frame(record, [](std::string_view bytes) { Link::transport.write(bytes); });
-    Link::transport.flush();
+    const bool sent = Link::with_transport([record] {
+      Link::frame(record, [](std::string_view bytes) { Link::transport.write(bytes); });
+      Link::transport.flush();
+    });
+    if (!sent) {
+      Link::count_refused();
+    }
   }
 
   static void flush() {}
   static auto poll() -> std::size_t { return 0; }
-  static auto dropped() -> std::size_t { return 0; }
+  static auto dropped() -> std::size_t { return Link::refused(); }
 };
 
 }  // namespace sb::logger::delivery

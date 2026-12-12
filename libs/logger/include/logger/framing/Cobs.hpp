@@ -23,8 +23,8 @@ struct Schedule {
 };
 }  // namespace detail
 
-// Shared is one type per transport, so that every sink on a transport shares one schedule. The caller must hold the
-// transport's lock, or be its only writer.
+// Shared is one type per transport, so that every sink on a transport shares one schedule. The caller must be the
+// transport's only user, as inside Link::with_transport.
 template <std::uint32_t ResendMs, std::size_t MaxRecord>
 struct Cobs {
   // A start frame, with a zero before it to end whatever noise preceded it, then the record's frame.

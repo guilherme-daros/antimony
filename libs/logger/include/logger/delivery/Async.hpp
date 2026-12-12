@@ -50,37 +50,25 @@ class Async {
     } else {
       poll();
     }
-    if constexpr (Platform::has_threads) {
-      const platform::Guard guard{Link::lock};
-      Link::transport.flush();
-    } else {
-      Link::transport.flush();
-    }
+    Link::with_transport([] { Link::transport.flush(); });
   }
 
   // Records lost because the queue was full.
   static auto dropped() -> std::size_t { return queue_.dropped(); }
 
  private:
-  static void write(std::string_view record) {
-    Link::frame(record, [](std::string_view bytes) { Link::transport.write(bytes); });
-  }
-
+  // Sends the oldest queued record. It stays queued if the transport cannot be had now.
   static auto drain_one() -> bool {
     char record[MaxRecord];
-    const std::size_t size = queue_.pop(record);
-    if (size == 0) {
-      return false;
-    }
-    if constexpr (Platform::has_threads) {
-      const platform::Guard guard{Link::lock};  // other sinks may write to the same transport
-      write({record, size});
-    } else {
-      // Not under the lock: it may mask interrupts, and a transmission is slow. poll() is the only writer, so do not
-      // give this transport a Direct or Buffered sink as well.
-      write({record, size});
-    }
-    return true;
+    bool sent = false;
+    Link::with_transport([&] {  // other sinks may write to the same transport
+      const std::size_t size = queue_.pop(record);
+      if (size > 0) {
+        Link::frame({record, size}, [](std::string_view bytes) { Link::transport.write(bytes); });
+        sent = true;
+      }
+    });
+    return sent;
   }
 
   // Created on first use, after the transport was opened, so that it is drained before the transport is destroyed.

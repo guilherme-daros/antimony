@@ -167,6 +167,8 @@ template <typename T, typename P>
 struct Shared {
   static inline T transport{};
   static inline typename P::Lock lock{};
+  static inline bool busy = false;  // used without threads, see Link::with_transport
+  static inline std::size_t refused = 0;
 };
 
 // What a delivery writes through: the shared transport, and how records are framed on it.
@@ -177,6 +179,37 @@ struct Link {
   static constexpr typename P::Lock& lock = Shared<T, P>::lock;
 
   static constexpr auto max_output(std::size_t record) -> std::size_t { return Framing::max_output(record); }
+
+  // Runs send() as the only user of the transport. With threads it holds the lock, so others wait their turn. Without
+  // them the lock may mask interrupts and sending is slow, so the lock only guards a flag that claims the transport.
+  // Whoever finds it claimed (it has interrupted a send) cannot wait: send() is not run and this returns false.
+  template <typename Send>
+  static auto with_transport(Send&& send) -> bool {
+    if constexpr (P::has_threads) {
+      const platform::Guard guard{lock};
+      send();
+    } else {
+      {
+        const platform::Guard guard{lock};
+        if (Shared<T, P>::busy) return false;
+        Shared<T, P>::busy = true;
+      }
+      send();
+      const platform::Guard guard{lock};
+      Shared<T, P>::busy = false;
+    }
+    return true;
+  }
+
+  // A record that was lost because the transport was claimed.
+  static void count_refused() {
+    const platform::Guard guard{lock};
+    ++Shared<T, P>::refused;
+  }
+  static auto refused() -> std::size_t {
+    const platform::Guard guard{lock};
+    return Shared<T, P>::refused;
+  }
 
   // Passes the bytes that carry this record to write().
   template <typename Write>
@@ -222,7 +255,7 @@ struct Sink {
   static void flush() { Delivery::flush(); }
   // Writes queued records on a platform without threads, and returns how many.
   static auto poll() -> std::size_t { return Delivery::poll(); }
-  // Records lost to a full queue.
+  // Records lost: to a full queue, or without threads because they were logged in the middle of a send.
   static auto dropped() -> std::size_t { return Delivery::dropped(); }
 };
 
