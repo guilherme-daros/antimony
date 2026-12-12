@@ -29,6 +29,7 @@ if(ANTIMONY_BUILD_TESTS)
     logger/TestDisable.cpp
     logger/TestAsync.cpp
     logger/TestDefer.cpp
+    logger/TestGolden.cpp
   )
   target_link_libraries(sb-logger-tests PRIVATE sb::logger gtest_main)
   gtest_discover_tests(sb-logger-tests)
