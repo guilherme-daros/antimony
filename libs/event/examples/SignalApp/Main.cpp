@@ -10,7 +10,10 @@ using AppLogger = sb::logger::Logger<"SignalApp">;
 class ObjectA final : public sb::event::Listen<sb::system::Signal::SIGINT> {
  public:
   ObjectA() : Listen(this) {}
-  ~ObjectA() { Listen::Wait(); }
+  ~ObjectA() {
+    Listen::Wait();
+    Listen::StopListening();
+  }
 
   void onSIGINT() override { LogA::Info() << "Received " << static_cast<int>(sb::system::Signal::SIGINT::I); }
 

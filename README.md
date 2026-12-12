@@ -34,6 +34,14 @@ For deferred binary logging (`sb::logger::config::Defer` + `"..."_d`), pipe outp
 ```
 (Both a prebuilt Linux `x86_64` `decoder` binary and standalone `decoder.cpp` source are included in the release zip.)
 
+Listeners should call `Listen::StopListening()` in their destructor (after `Listen::Wait()` if queued notifications must still be delivered). It waits for callbacks running on other threads, which `~Listen` alone cannot do before your members are destroyed:
+```cpp
+~MyListener() {
+  Listen::Wait();
+  Listen::StopListening();
+}
+```
+
 ### Build, test & amalgamate from source
 ```bash
 ./scripts/build --tests --examples

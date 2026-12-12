@@ -2,6 +2,7 @@
 #define SB_EVENT_LISTEN_HPP
 
 #include <functional>
+#include <utility>
 #include "Notifier.hpp"
 
 namespace sb::event {
@@ -14,9 +15,13 @@ class Listen : public Ts... {
     unregister_ = [derived] { (RemoveListener<Derived, Ts>(derived), ...); };
   }
 
-  ~Listen() {
-    if (unregister_) {
-      unregister_();
+  ~Listen() { StopListening(); }
+
+  // Unregisters, drops queued notifications and waits for running ones. Call it in the derived destructor:
+  // by the time ~Listen runs, the derived members are already gone.
+  auto StopListening() -> void {
+    if (auto unregister = std::exchange(unregister_, nullptr)) {
+      unregister();
     }
   }
 
