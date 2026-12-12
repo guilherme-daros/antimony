@@ -1,11 +1,10 @@
 #include <gtest/gtest.h>
 #include "logger/Logger.hpp"
-#include "logger/config/Disable.hpp"
 
 TEST(DisableTest, DisabledLoggerCompilation) {
-  using DisabledLogger = sb::logger::Logger<"DisabledDomain", sb::logger::config::Disable>;
+  using DisabledLogger = sb::logger::Logger<"DisabledDomain", sb::logger::NullSink>;
 
-  EXPECT_EQ(DisabledLogger::logging_level, -1);
+  DisabledLogger::logging_level = sb::logger::Level::Debug;  // still assignable, so call sites need no change
 
   // All stream operations should compile seamlessly and be no-ops
   DisabledLogger::Debug() << "Debug message " << 42;
@@ -17,7 +16,7 @@ TEST(DisableTest, DisabledLoggerCompilation) {
 }
 
 TEST(DisableTest, MacroCompilesWhenDisabled) {
-  using DisabledLogger = sb::logger::Logger<"DisabledMacro", sb::logger::config::Disable>;
+  using DisabledLogger = sb::logger::Logger<"DisabledMacro", sb::logger::NullSink>;
   SB_LOG(DisabledLogger, Info) << "ignored " << 1;
   SUCCEED();
 }

@@ -17,11 +17,10 @@
 
 namespace sb::logger::delivery {
 
+template <std::size_t Capacity>
 class AsyncQueue {
  public:
   using Task = std::function<void(std::ostream&)>;
-  static constexpr size_t kCapacity = 1024;
-
   explicit AsyncQueue(std::ostream& stream) : stream_(stream) {
     worker_thread_ = std::thread([this]() { run(); });
   }
@@ -47,7 +46,6 @@ class AsyncQueue {
   void flush() {
     std::unique_lock lock{mutex_};
     cv_.wait(lock, [this]() { return pending_count_ == 0; });
-    stream_ << std::flush;
   }
 
   void stop() {
@@ -90,11 +88,10 @@ class AsyncQueue {
         cv_.notify_all();
       }
     }
-    stream_ << std::flush;
   }
 
   std::ostream& stream_;
-  sb::container::RingBuffer<Task, kCapacity> ring_buffer_;
+  sb::container::RingBuffer<Task, Capacity> ring_buffer_;
   size_t pending_count_{0};
   std::mutex mutex_;
   std::condition_variable cv_;
@@ -102,19 +99,28 @@ class AsyncQueue {
   std::thread worker_thread_;
 };
 
-template <auto& Transport>
+template <auto& Transport, std::size_t Capacity>
 class Async {
  public:
   static void deliver(std::string_view record) {
-    queue_.push([owned = std::string(record)](std::ostream& stream) {
+    queue().push([owned = std::string(record)](std::ostream& stream) {
+      std::scoped_lock lock{Transport.mutex()};  // other sinks may write to the same transport
       stream.write(owned.data(), static_cast<std::streamsize>(owned.size()));
     });
   }
 
-  static void flush() { queue_.flush(); }
+  static void flush() {
+    queue().flush();
+    std::scoped_lock lock{Transport.mutex()};
+    Transport.stream().flush();
+  }
 
  private:
-  static inline AsyncQueue queue_{Transport.stream()};
+  // Created on first use, after the stream, so that it is drained before the stream is destroyed.
+  static auto queue() -> AsyncQueue<Capacity>& {
+    static AsyncQueue<Capacity> instance{Transport.stream()};
+    return instance;
+  }
 };
 
 }  // namespace sb::logger::delivery

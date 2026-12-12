@@ -1,10 +1,9 @@
 #include <iostream>
 
 #include "logger/Logger.hpp"
-#include "logger/config/Disable.hpp"
 
 namespace {
-using Logger = sb::logger::Logger<"Test", sb::logger::config::Disable>;
+using Logger = sb::logger::Logger<"Test", sb::logger::NullSink>;
 // using Logger = sb::logger::Logger<"Test">;
 }  // namespace
 

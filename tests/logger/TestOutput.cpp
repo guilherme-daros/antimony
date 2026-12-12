@@ -4,11 +4,10 @@
 #include <string>
 
 #include "logger/Logger.hpp"
-#include "logger/config/Output.hpp"
 
 TEST(OutputTest, ConceptCheck) {
-  static_assert(sb::logger::config::IsOutput<sb::logger::config::Console>);
-  static_assert(sb::logger::config::IsOutput<sb::logger::config::File<"test.log">>);
+  static_assert(sb::logger::IsTransport<sb::logger::Console>);
+  static_assert(sb::logger::IsTransport<sb::logger::File<"test.log">>);
   SUCCEED();
 }
 
@@ -20,7 +19,7 @@ TEST(OutputTest, FileOutputSink) {
   }
 
   {
-    using FileLogger = sb::logger::Logger<"TestFile", sb::logger::config::File<"test_output_sink.log">>;
+    using FileLogger = sb::logger::Logger<"TestFile", sb::logger::Sink<sb::logger::File<"test_output_sink.log">>>;
     FileLogger::logging_level = sb::logger::Level::Info;
     FileLogger::Info() << "Hello file output test!";
   }
@@ -41,7 +40,7 @@ TEST(OutputTest, FileOutputSink) {
 TEST(OutputTest, ReportsCallerFile) {
   constexpr const char* log_filename = "test_location.log";
   std::filesystem::remove(log_filename);
-  using LocationLogger = sb::logger::Logger<"Location", sb::logger::config::File<"test_location.log">>;
+  using LocationLogger = sb::logger::Logger<"Location", sb::logger::Sink<sb::logger::File<"test_location.log">>>;
 
   LocationLogger::Info() << "plain call";
   SB_LOG(LocationLogger, Info) << "macro call";

@@ -9,10 +9,6 @@
 #include <string>
 
 #include "logger/Logger.hpp"
-#include "logger/config/Async.hpp"
-#include "logger/config/Buffer.hpp"
-#include "logger/config/Output.hpp"
-#include "logger/config/Timing.hpp"
 
 namespace {
 
@@ -65,18 +61,18 @@ void expect_text(const char* path, const std::string& domain) {
 
 TEST(GoldenTextTest, Direct) {
   std::filesystem::remove("golden_direct.log");
-  expect_text<Logger<"Direct", config::File<"golden_direct.log">>>("golden_direct.log", "Direct");
+  expect_text<Logger<"Direct", Sink<File<"golden_direct.log">>>>("golden_direct.log", "Direct");
 }
 
 TEST(GoldenTextTest, Buffered) {
   std::filesystem::remove("golden_buffered.log");
-  expect_text<Logger<"Buffered", config::File<"golden_buffered.log">, config::BufferConfig<4096>>>(
+  expect_text<Logger<"Buffered", Sink<File<"golden_buffered.log">, Buffered<4096>>>>(
       "golden_buffered.log", "Buffered");
 }
 
 TEST(GoldenTextTest, Async) {
-  // No remove() first: an Async logger opens its file at program start.
-  expect_text<Logger<"Async", config::File<"golden_async.log">, config::Async>>("golden_async.log", "Async");
+  std::filesystem::remove("golden_async.log");
+  expect_text<Logger<"Async", Sink<File<"golden_async.log">, Async<>>>>("golden_async.log", "Async");
 }
 
 TEST(GoldenTextTest, Console) {
@@ -87,7 +83,7 @@ TEST(GoldenTextTest, Console) {
 
 TEST(GoldenTextTest, FilteredRecordsWriteNothing) {
   std::filesystem::remove("golden_filtered.log");
-  using L = Logger<"Filtered", config::File<"golden_filtered.log">>;
+  using L = Logger<"Filtered", Sink<File<"golden_filtered.log">>>;
   L::logging_level = Level::Error;
   L::Debug() << "no";
   L::Info() << "no";
@@ -121,19 +117,21 @@ void expect_binary(const char* path) {
 
 TEST(GoldenBinaryTest, Direct) {
   std::filesystem::remove("golden_direct.bin");
-  expect_binary<Logger<"GoldenDirect", config::File<"golden_direct.bin">, config::Defer>>("golden_direct.bin");
+  expect_binary<Logger<"GoldenDirect", Sink<File<"golden_direct.bin">, Binary>>>("golden_direct.bin");
 }
 
 TEST(GoldenBinaryTest, Async) {
-  // No remove() first, as above.
-  expect_binary<Logger<"GoldenAsync", config::File<"golden_async.bin">, config::Async, config::Defer>>(
+  std::filesystem::remove("golden_async.bin");
+  expect_binary<Logger<"GoldenAsync", Sink<File<"golden_async.bin">, Async<>, Binary>>>(
       "golden_async.bin");
 }
 
-TEST(GoldenBinaryTest, BufferOptionHasNoEffect) {
+TEST(GoldenBinaryTest, BufferedRecordsWaitForFlush) {
   std::filesystem::remove("golden_buffered.bin");
-  using L = Logger<"GoldenBuffered", config::File<"golden_buffered.bin">, config::BufferConfig<4096>, config::Defer>;
+  using L = Logger<"GoldenBuffered", Sink<File<"golden_buffered.bin">, Buffered<4096>, Binary>>;
   L::Info() << 1;
-  EXPECT_EQ(std::filesystem::file_size("golden_buffered.bin"), 11U);  // written at once
+  EXPECT_EQ(std::filesystem::file_size("golden_buffered.bin"), 0U);
+  L::flush();
+  EXPECT_EQ(std::filesystem::file_size("golden_buffered.bin"), 11U);
   std::filesystem::remove("golden_buffered.bin");
 }

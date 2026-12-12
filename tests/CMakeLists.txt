@@ -27,6 +27,7 @@ if(ANTIMONY_BUILD_TESTS)
     logger/TestBuffer.cpp
     logger/TestTiming.cpp
     logger/TestDisable.cpp
+    logger/TestSink.cpp
     logger/TestAsync.cpp
     logger/TestDefer.cpp
     logger/TestGolden.cpp
@@ -34,6 +35,27 @@ if(ANTIMONY_BUILD_TESTS)
   target_link_libraries(sb-logger-tests PRIVATE sb::logger gtest_main)
   target_include_directories(sb-logger-tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/logger/tools)
   gtest_discover_tests(sb-logger-tests)
+
+  # Each of these must be rejected, with the message that explains why.
+  function(add_compile_fail_test NAME DEFINE MESSAGE)
+    set(includes "")
+    foreach(lib types meta container logger)
+      list(APPEND includes "-I${CMAKE_SOURCE_DIR}/libs/${lib}/include")
+    endforeach()
+    add_test(NAME compile-fail-${NAME}
+      COMMAND ${CMAKE_CXX_COMPILER} -std=c++23 -fsyntax-only ${includes} -D${DEFINE}
+        "${CMAKE_CURRENT_SOURCE_DIR}/logger/compile_fail/BadSinks.cpp")
+    set_tests_properties(compile-fail-${NAME} PROPERTIES PASS_REGULAR_EXPRESSION "${MESSAGE}")
+  endfunction()
+
+  add_compile_fail_test(unknown-option UNKNOWN_OPTION "not a transport, encoding, delivery or platform")
+  add_compile_fail_test(two-transports TWO_TRANSPORTS "more than one transport")
+  add_compile_fail_test(two-encodings TWO_ENCODINGS "more than one encoding")
+  add_compile_fail_test(two-deliveries TWO_DELIVERIES "more than one delivery")
+  add_compile_fail_test(option-without-sink OPTION_WITHOUT_SINK "the second argument must be a sink")
+  add_compile_fail_test(long-domain LONG_DOMAIN "does not fit in the metadata")
+  add_compile_fail_test(empty-buffer EMPTY_BUFFER "Size must be at least 1 byte")
+  add_compile_fail_test(odd-queue ODD_QUEUE "Records must be a power of 2")
 
   add_executable(sb-event-tests event/TestEvent.cpp)
   target_link_libraries(sb-event-tests PRIVATE sb::event gtest_main)

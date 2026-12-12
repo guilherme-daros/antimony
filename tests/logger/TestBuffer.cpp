@@ -5,16 +5,6 @@
 #include <string>
 
 #include "logger/Logger.hpp"
-#include "logger/config/Buffer.hpp"
-#include "logger/config/Output.hpp"
-
-TEST(BufferTest, SizeCalculation) {
-  using Buf50 = sb::logger::config::Buffer<sb::logger::config::BufferConfig<50>>;
-  EXPECT_EQ(Buf50::max_size, 50u);
-
-  using Buf0 = sb::logger::config::Buffer<>;
-  EXPECT_EQ(Buf0::max_size, 0u);
-}
 
 TEST(BufferTest, AutoFlushing) {
   constexpr const char* log_filename = "test_buffer_autoflush.log";
@@ -23,9 +13,7 @@ TEST(BufferTest, AutoFlushing) {
   }
 
   {
-    using BufferedLogger = sb::logger::Logger<"AutoFlushDomain",
-                                               sb::logger::config::File<"test_buffer_autoflush.log">,
-                                               sb::logger::config::BufferConfig<40>>;
+    using BufferedLogger = sb::logger::Logger<"AutoFlushDomain", sb::logger::Sink<sb::logger::File<"test_buffer_autoflush.log">, sb::logger::Buffered<40>>>;
     BufferedLogger::logging_level = sb::logger::Level::Info;
 
     // A single formatted log entry will exceed 40 characters
@@ -52,9 +40,7 @@ TEST(BufferTest, ManualFlushing) {
     std::filesystem::remove(log_filename);
   }
 
-  using BufferedLogger = sb::logger::Logger<"ManualFlushDomain",
-                                             sb::logger::config::File<"test_buffer_manualflush.log">,
-                                             sb::logger::config::BufferConfig<4000>>;
+  using BufferedLogger = sb::logger::Logger<"ManualFlushDomain", sb::logger::Sink<sb::logger::File<"test_buffer_manualflush.log">, sb::logger::Buffered<4000>>>;
   BufferedLogger::logging_level = sb::logger::Level::Info;
 
   BufferedLogger::Info() << "Buffered message prior to flush";
@@ -83,8 +69,7 @@ TEST(BufferTest, FlushesAtExit) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
   constexpr const char* log_filename = "test_exit_flush.log";
   std::filesystem::remove(log_filename);
-  using ExitLogger = sb::logger::Logger<"Exit", sb::logger::config::File<"test_exit_flush.log">,
-                                        sb::logger::config::BufferConfig<4096>>;
+  using ExitLogger = sb::logger::Logger<"Exit", sb::logger::Sink<sb::logger::File<"test_exit_flush.log">, sb::logger::Buffered<4096>>>;
 
   EXPECT_EXIT(
       {

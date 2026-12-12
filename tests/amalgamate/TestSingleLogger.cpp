@@ -4,12 +4,12 @@
 
 TEST(AmalgSingleLogger, WorksStandalone) {
   using namespace sb::logger::literals;
-  using Disabled = sb::logger::Logger<"Off", sb::logger::config::Disable>;
+  using Disabled = sb::logger::Logger<"Off", sb::logger::NullSink>;
   Disabled::Info() << "ignored";
 
   std::ostringstream oss;
-  sb::logger::config::detail::serialize_arg(oss, "hello "_d);
-  sb::logger::config::detail::serialize_arg(oss, 42);
+  sb::logger::encode::serialize_arg(oss, "hello "_d);
+  sb::logger::encode::serialize_arg(oss, 42);
 
   ASSERT_NE(__start_sb_defmt_str, nullptr);
   const std::string_view table(__start_sb_defmt_str,

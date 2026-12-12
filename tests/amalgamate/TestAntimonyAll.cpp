@@ -44,8 +44,8 @@ TEST(AmalgAntimonyAll, ExercisesAllFiveLibraries) {
 
   // sb::logger (Defer + _d)
   std::ostringstream oss;
-  sb::logger::config::detail::serialize_arg(oss, "antimony="_d);
-  sb::logger::config::detail::serialize_arg(oss, 2026);
+  sb::logger::encode::serialize_arg(oss, "antimony="_d);
+  sb::logger::encode::serialize_arg(oss, 2026);
   ASSERT_NE(__start_sb_defmt_str, nullptr);
   const std::string_view table(__start_sb_defmt_str,
                                static_cast<size_t>(__stop_sb_defmt_str - __start_sb_defmt_str));

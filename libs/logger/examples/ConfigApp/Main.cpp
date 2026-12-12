@@ -1,10 +1,9 @@
 #include "logger/Level.hpp"
 #include "logger/Logger.hpp"
-#include "logger/config/Output.hpp"
 
 namespace {
 using console_logger = sb::logger::Logger<"Console">;
-using file_logger = sb::logger::Logger<"FileApp", sb::logger::config::File<"config_app.log">>;
+using file_logger = sb::logger::Logger<"FileApp", sb::logger::Sink<sb::logger::File<"config_app.log">>>;
 
 }  // namespace
 

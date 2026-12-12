@@ -4,17 +4,12 @@
 
 #include "Decode.hpp"
 #include "logger/Logger.hpp"
-#include "logger/config/Async.hpp"
-#include "logger/config/Defer.hpp"
-#include "logger/config/Output.hpp"
 
 TEST(DeferTest, BinaryPacketGeneration) {
   using namespace sb::logger::literals;
   constexpr const char* log_filename = "test_defer_output.bin";
 
-  using DeferLogger = sb::logger::Logger<"TestDeferDomain",
-                                         sb::logger::config::File<"test_defer_output.bin">,
-                                         sb::logger::config::Defer>;
+  using DeferLogger = sb::logger::Logger<"TestDeferDomain", sb::logger::Sink<sb::logger::File<"test_defer_output.bin">, sb::logger::Binary>>;
   DeferLogger::logging_level = sb::logger::Level::Debug;
 
   DeferLogger::Info() << "Binary deferred string "_d << 999;
@@ -29,12 +24,12 @@ TEST(DeferTest, BinaryPacketGeneration) {
   std::ifstream in(log_filename, std::ios::binary);
   ASSERT_TRUE(in.is_open());
 
-  sb::logger::config::PacketHeader hdr1{};
+  sb::logger::wire::PacketHeader hdr1{};
   ASSERT_TRUE(static_cast<bool>(in.read(reinterpret_cast<char*>(&hdr1), sizeof(hdr1))));
   std::string payload1(hdr1.payload_len, '\0');
   ASSERT_TRUE(static_cast<bool>(in.read(payload1.data(), hdr1.payload_len)));
 
-  sb::logger::config::PacketHeader hdr2{};
+  sb::logger::wire::PacketHeader hdr2{};
   ASSERT_TRUE(static_cast<bool>(in.read(reinterpret_cast<char*>(&hdr2), sizeof(hdr2))));
   std::string payload2(hdr2.payload_len, '\0');
   ASSERT_TRUE(static_cast<bool>(in.read(payload2.data(), hdr2.payload_len)));
@@ -57,10 +52,7 @@ TEST(DeferTest, AsyncDeferComposition) {
   using namespace sb::logger::literals;
   constexpr const char* log_filename = "test_async_defer_output.bin";
 
-  using AsyncDeferLogger = sb::logger::Logger<"AsyncDeferDomain",
-                                              sb::logger::config::File<"test_async_defer_output.bin">,
-                                              sb::logger::config::Async,
-                                              sb::logger::config::Defer>;
+  using AsyncDeferLogger = sb::logger::Logger<"AsyncDeferDomain", sb::logger::Sink<sb::logger::File<"test_async_defer_output.bin">, sb::logger::Async<>, sb::logger::Binary>>;
   AsyncDeferLogger::logging_level = sb::logger::Level::Info;
 
   AsyncDeferLogger::Info() << "Async + Defer composition string "_d << 777;
@@ -72,7 +64,7 @@ TEST(DeferTest, AsyncDeferComposition) {
                                    static_cast<size_t>(__stop_sb_defmt_str - __start_sb_defmt_str));
 
   std::ifstream in(log_filename, std::ios::binary);
-  sb::logger::config::PacketHeader hdr{};
+  sb::logger::wire::PacketHeader hdr{};
   ASSERT_TRUE(static_cast<bool>(in.read(reinterpret_cast<char*>(&hdr), sizeof(hdr))));
   std::string payload(hdr.payload_len, '\0');
   ASSERT_TRUE(static_cast<bool>(in.read(payload.data(), hdr.payload_len)));
@@ -96,7 +88,7 @@ auto operator<<(std::ostream& os, const CustomPoint& p) -> std::ostream& {
 
 TEST(DeferTest, AllArgTypesRoundTrip) {
   using namespace sb::logger::literals;
-  namespace detail = sb::logger::config::detail;
+  namespace detail = sb::logger::encode;
 
   std::ostringstream oss;
   detail::serialize_arg(oss, "prefix="_d);
@@ -145,7 +137,7 @@ TEST(DeferTest, AllArgTypesRoundTrip) {
 }
 
 TEST(DeferTest, HandlesTruncatedAndUnknownPayloadsSafely) {
-  namespace detail = sb::logger::config::detail;
+  namespace detail = sb::logger::encode;
 
   // Unknown tag
   std::string bad_tag(1, static_cast<char>(0xFE));
@@ -153,14 +145,14 @@ TEST(DeferTest, HandlesTruncatedAndUnknownPayloadsSafely) {
 
   // Truncated int32 (only 2 bytes instead of 4)
   std::string trunc_i32;
-  trunc_i32.push_back(static_cast<char>(sb::logger::config::ArgType::Int32));
+  trunc_i32.push_back(static_cast<char>(sb::logger::wire::ArgType::Int32));
   trunc_i32.push_back(0x01);
   trunc_i32.push_back(0x02);
   EXPECT_NE(sb::logger::tools::decode_payload(trunc_i32).find("truncated"), std::string::npos);
 
   // Out-of-bounds deferred string id
   std::string bad_str_id;
-  bad_str_id.push_back(static_cast<char>(sb::logger::config::ArgType::DeferredStr));
+  bad_str_id.push_back(static_cast<char>(sb::logger::wire::ArgType::DeferredStr));
   uint32_t huge_id = 0x12345678;
   bad_str_id.append(reinterpret_cast<const char*>(&huge_id), sizeof(huge_id));
   EXPECT_NE(sb::logger::tools::decode_payload(bad_str_id, "abc").find("unknown str"), std::string::npos);
@@ -176,9 +168,7 @@ TEST(DeferTest, DeferredLiteralWorksWithStandardOstream) {
 TEST(DeferTest, RecordsCallSite) {
   constexpr const char* log_filename = "test_defer_location.bin";
   std::filesystem::remove(log_filename);
-  using SiteLogger = sb::logger::Logger<"SiteDomain",
-                                        sb::logger::config::File<"test_defer_location.bin">,
-                                        sb::logger::config::Defer>;
+  using SiteLogger = sb::logger::Logger<"SiteDomain", sb::logger::Sink<sb::logger::File<"test_defer_location.bin">, sb::logger::Binary>>;
 
   const uint32_t first_line = __LINE__ + 1;
   SB_LOG(SiteLogger, Info) << 1;
@@ -186,8 +176,8 @@ TEST(DeferTest, RecordsCallSite) {
   SiteLogger::Info() << 3;
 
   std::ifstream in(log_filename, std::ios::binary);
-  const auto next_entry = [&in]() -> const sb::logger::config::MetadataEntry& {
-    sb::logger::config::PacketHeader header{};
+  const auto next_entry = [&in]() -> const sb::logger::wire::MetadataEntry& {
+    sb::logger::wire::PacketHeader header{};
     in.read(reinterpret_cast<char*>(&header), sizeof(header));
     in.ignore(header.payload_len);
     return __start_sb_defmt[header.log_id];

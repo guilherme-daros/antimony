@@ -235,6 +235,10 @@ in `sb::event`.
 - `scripts/check_baremetal.sh` compiles `Level.hpp`, `wire/Format.hpp` and `platform/Concept.hpp` for a Cortex-M4.
   `Logger.hpp` does not build there yet; CI reports this without failing.
 
+**Phase 2 is done.** `Sink` replaces the option list, and `config/` and `specializations/` are gone. Shared state is
+keyed by transport and delivery, so option order cannot split it. Until phase 3, `Async<N>` counts records, not bytes,
+and the platform option only supplies the context id. `Serial` arrives with phase 5.
+
 ## 8. Assumptions
 
 Taken from our discussion; correct any that are wrong.

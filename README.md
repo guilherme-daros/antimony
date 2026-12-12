@@ -11,7 +11,7 @@ A lightweight, pure-`inline` C++23 header-only utility library collection design
 | `sb::types` | `sb_types.hpp` | `StringLiteral`, `EnumStr`, `Typename`, `Result`, `Exception`, `Singleton`, `ThreadPool` |
 | `sb::meta` | `sb_meta.hpp` | `TypeFinder`, `any_of`, `Mapping`, `match`, `if_get`, `TypeBridge`, `SparseBridge` |
 | `sb::container` | `sb_container.hpp` | `Bound`, `RingBuffer` (MPMC), `SlotMap`, `FibonacciHeap`, `ConcurrentHeap` |
-| `sb::logger` | `sb_logger.hpp` | Compile-time configured logger (`Console`/`File`, `Buffer`, `Async`, `Defer` + `""_d`, `Disable`) |
+| `sb::logger` | `sb_logger.hpp` | `Logger`, `Sink` (`Console`/`File`, `Text`/`Binary` + `""_d`, `Direct`/`Buffered`/`Async`), `NullSink` |
 | `sb::event` | `sb_event.hpp` | `Listen`, `Listener`, `Notifier`, POSIX `SignalManager` |
 | Everything | `antimony.hpp` | All five libraries in a single self-contained header |
 
@@ -28,7 +28,18 @@ Download `antimony-<version>.zip` from GitHub Releases and include any header wi
 // #include "antimony.hpp"
 ```
 
-For deferred binary logging (`sb::logger::config::Defer` + `"..."_d`), log through `SB_LOG` so the call site is recorded (a plain `Info()` call decodes as `?:0`):
+A logger names who is logging; a sink says where and how. Loggers that share a sink share its buffer or queue:
+```cpp
+using Output = sb::logger::Sink<sb::logger::File<"app.log">, sb::logger::Async<1024>>;
+using Motor = sb::logger::Logger<"Motor", Output>;
+using Power = sb::logger::Logger<"Power", Output, sb::logger::Level::Warning>;  // Info and Debug compiled out
+using Main = sb::logger::Logger<"Main">;                                        // text on the console
+
+Motor::Info() << "rpm " << 1500;
+```
+Use `sb::logger::NullSink` to switch a destination off without touching the call sites.
+
+For binary logging (`sb::logger::Sink<sb::logger::Binary>` + `"..."_d`), log through `SB_LOG` so the call site is recorded (a plain `Info()` call decodes as `?:0`):
 ```cpp
 SB_LOG(DeferLogger, Info) << "Deferred log entry string "_d << 100;
 ```

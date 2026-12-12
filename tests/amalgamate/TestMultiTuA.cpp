@@ -24,8 +24,8 @@ TEST(AmalgMultiTuOdr, SharedSingletonsAndCrossTuDefmtSections) {
 
   // Cross-TU sb_defmt_str section merging: decode strings serialized in TU A and TU B
   std::ostringstream oss_a;
-  sb::logger::config::detail::serialize_arg(oss_a, "from_tu_a="_d);
-  sb::logger::config::detail::serialize_arg(oss_a, 111);
+  sb::logger::encode::serialize_arg(oss_a, "from_tu_a="_d);
+  sb::logger::encode::serialize_arg(oss_a, 111);
 
   std::string payload_b = multi_tu_b_serialize_deferred();
 
