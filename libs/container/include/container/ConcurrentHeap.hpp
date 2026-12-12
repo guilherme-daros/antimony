@@ -16,39 +16,55 @@ class ConcurrentHeap {
   FibonacciHeap<T, HeapCapacity> heap_;
   RingBuffer<T, StagingCapacity> staging_;
   std::mutex consumer_mtx_;
-  std::counting_semaphore<static_cast<std::ptrdiff_t>(HeapCapacity)> sem_{0};
+  std::counting_semaphore<static_cast<std::ptrdiff_t>(HeapCapacity)> items_{0};
+  // Free room across staging and heap together, so that draining can never overfill the heap.
+  std::counting_semaphore<static_cast<std::ptrdiff_t>(HeapCapacity)> space_{static_cast<std::ptrdiff_t>(HeapCapacity)};
 
  public:
+  // Blocks while HeapCapacity items are waiting to be popped.
   void push(const T& value) {
+    space_.acquire();
     while (!staging_.try_push(value)) std::this_thread::yield();
-    sem_.release();
+    items_.release();
   }
 
+  // Returns false if the heap or the staging buffer is full.
   bool try_push(const T& value) {
-    if (!staging_.try_push(value)) return false;
-    sem_.release();
+    if (!space_.try_acquire()) return false;
+    if (!staging_.try_push(value)) {
+      space_.release();
+      return false;
+    }
+    items_.release();
     return true;
   }
 
   T pop() {
-    sem_.acquire();
-    std::lock_guard lk(consumer_mtx_);
-    drain();
-    T val = heap_.top();
-    heap_.pop();
-    return val;
+    items_.acquire();
+    return take();
   }
 
   std::optional<T> try_pop() {
-    if (!sem_.try_acquire()) return std::nullopt;
-    std::lock_guard lk(consumer_mtx_);
-    drain();
-    T val = heap_.top();
-    heap_.pop();
-    return val;
+    if (!items_.try_acquire()) return std::nullopt;
+    return take();
   }
 
  private:
+  // The caller holds one permit of items_, so an item is in the heap or on its way through staging.
+  T take() {
+    std::lock_guard lk(consumer_mtx_);
+    drain();
+    // A producer that claimed an earlier staging cell and has not finished writing it hides the ones behind it.
+    while (heap_.empty()) {
+      std::this_thread::yield();
+      drain();
+    }
+    T val = heap_.top();
+    heap_.pop();
+    space_.release();
+    return val;
+  }
+
   void drain() {
     T val;
     while (staging_.try_pop(val)) heap_.insert(val);

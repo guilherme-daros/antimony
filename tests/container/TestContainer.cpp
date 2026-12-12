@@ -1,3 +1,5 @@
+#include <chrono>
+#include <optional>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -244,4 +246,82 @@ TEST(ContainerConcurrentHeapTest, MultiProducerConsumerIntegrity) {
   for (int i = 0; i < kTotal; ++i) {
     EXPECT_EQ(popped[i], i);
   }
+}
+
+TEST(ContainerSlotMapTest, RemSubtreeFreesDeepBranches) {
+  sb::container::SlotMap<int, 5> sm;
+  auto top = sm.emplace(0), a = sm.emplace(1), a1 = sm.emplace(2), a2 = sm.emplace(3), b = sm.emplace(4);
+  sm.attach(top, b);
+  sm.attach(top, a);
+  sm.attach(a, a1);
+  sm.attach(a1, a2);
+
+  sm.remSubtree(top);
+
+  for (auto ref : {top, a, a1, a2, b}) EXPECT_FALSE(sm.is_valid(ref));
+  for (int i = 0; i < 5; ++i) EXPECT_FALSE(sm.emplace(i).is_null());
+  EXPECT_TRUE(sm.emplace(5).is_null());
+}
+
+TEST(ContainerFibonacciHeapTest, InsertWhenFullIsRejected) {
+  sb::container::FibonacciHeap<int, 2> heap;
+  heap.insert(5);
+  heap.insert(7);
+
+  EXPECT_TRUE(heap.insert(1).is_null());
+  EXPECT_EQ(heap.size(), 2U);
+  EXPECT_EQ(heap.top(), 5);
+  heap.pop();
+  EXPECT_EQ(heap.top(), 7);
+  heap.pop();
+  EXPECT_TRUE(heap.empty());
+}
+
+TEST(ContainerFibonacciHeapTest, SlotsSurviveHeavyReuse) {
+  sb::container::FibonacciHeap<int, 2> heap;
+  for (int i = 0; i < 300000; ++i) {
+    ASSERT_FALSE(heap.insert(i).is_null()) << "after " << i << " cycles";
+    heap.pop();
+  }
+}
+
+TEST(ContainerConcurrentHeapTest, TryPushFailsWhenFull) {
+  sb::container::ConcurrentHeap<int, 4, 16> heap;
+  for (int i = 1; i <= 4; ++i) EXPECT_TRUE(heap.try_push(i));
+  EXPECT_FALSE(heap.try_push(5));
+  for (int i = 1; i <= 4; ++i) EXPECT_EQ(heap.try_pop(), i);
+  EXPECT_EQ(heap.try_pop(), std::nullopt);
+  EXPECT_TRUE(heap.try_push(5));
+}
+
+namespace {
+std::atomic<bool> stalled_copy_started{false};
+
+// Its first copy can be made slow, to hold a staging cell claimed but not yet written.
+struct StallingItem {
+  int value = 0;
+  bool stall = false;
+  StallingItem() = default;
+  StallingItem(int v, bool s = false) : value(v), stall(s) {}
+  StallingItem(const StallingItem& other) : value(other.value) {
+    if (other.stall) {
+      stalled_copy_started = true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+  StallingItem& operator=(const StallingItem&) = default;
+  bool operator<(const StallingItem& other) const { return value < other.value; }
+  bool operator>(const StallingItem& other) const { return value > other.value; }
+};
+}  // namespace
+
+TEST(ContainerConcurrentHeapTest, PopWaitsForSlowProducer) {
+  sb::container::ConcurrentHeap<StallingItem, 8, 8> heap;
+  std::thread slow([&] { heap.push(StallingItem{1, true}); });
+  while (!stalled_copy_started) std::this_thread::yield();
+  heap.push(StallingItem{2});
+
+  EXPECT_EQ(heap.pop().value, 1);
+  slow.join();
+  EXPECT_EQ(heap.pop().value, 2);
 }

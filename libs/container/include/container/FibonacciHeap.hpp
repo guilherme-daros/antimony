@@ -33,6 +33,7 @@ class FibonacciHeap {
 
   Ref insert(const T& value) {
     Ref ref = nodes.emplace(value);
+    if (ref.is_null()) return ref;  // full
     nodes.attach(root, ref);
     if (minRef.is_null() || nodes[ref].key < nodes[minRef].key)
       minRef = ref;

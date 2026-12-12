@@ -10,7 +10,7 @@ A lightweight, pure-`inline` C++23 header-only utility library collection design
 | --- | --- | --- |
 | `sb::types` | `sb_types.hpp` | `StringLiteral`, `EnumStr`, `Typename`, `Result`, `Exception`, `Singleton`, `ThreadPool` |
 | `sb::meta` | `sb_meta.hpp` | `TypeFinder`, `any_of`, `Mapping`, `match`, `if_get`, `TypeBridge`, `SparseBridge` |
-| `sb::container` | `sb_container.hpp` | `Bound`, `RingBuffer` (SPSC), `SlotMap`, `FibonacciHeap`, `ConcurrentHeap` |
+| `sb::container` | `sb_container.hpp` | `Bound`, `RingBuffer` (MPMC), `SlotMap`, `FibonacciHeap`, `ConcurrentHeap` |
 | `sb::logger` | `sb_logger.hpp` | Compile-time configured logger (`Console`/`File`, `Buffer`, `Async`, `Defer` + `""_d`, `Disable`) |
 | `sb::event` | `sb_event.hpp` | `Listen`, `Listener`, `Notifier`, POSIX `SignalManager` |
 | Everything | `antimony.hpp` | All five libraries in a single self-contained header |
