@@ -1,8 +1,7 @@
 #ifndef SB_LOGGER_CONFIG_BUFFER_HPP
 #define SB_LOGGER_CONFIG_BUFFER_HPP
 
-#include <string>
-#include <vector>
+#include <cstddef>
 
 namespace sb::logger::config {
 template <size_t Size>
@@ -29,25 +28,6 @@ class Buffer {
 
  public:
   static constexpr size_t max_size = get_total_size<Configs...>();
-
-  void append(const std::string& msg) {
-    if constexpr (max_size > 0) {
-      buffer_.append(msg);
-    }
-  }
-
-  bool should_flush() const {
-    if constexpr (max_size > 0) {
-      return buffer_.size() >= max_size;
-    }
-    return false;
-  }
-
-  const std::string& get_buffer() const { return buffer_; }
-  void clear() { buffer_.clear(); }
-
- private:
-  std::string buffer_;
 };
 
 }  // namespace sb::logger::config

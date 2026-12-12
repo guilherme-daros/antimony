@@ -13,7 +13,8 @@
 #include <string_view>
 #include <vector>
 
-#include "logger/config/Defer.hpp"
+#include "Decode.hpp"
+#include "logger/wire/Format.hpp"
 
 namespace {
 
@@ -75,9 +76,9 @@ auto parse_elf(const std::string& elf_path) -> ElfSymbols {
   if (!target_sec) {
     std::cerr << "[decoder] Warning: sb_defmt section not found in " << elf_path << std::endl;
   } else {
-    const auto* entries = reinterpret_cast<const sb::logger::config::MetadataEntry*>(
+    const auto* entries = reinterpret_cast<const sb::logger::wire::MetadataEntry*>(
         static_cast<const char*>(map_addr) + target_sec->sh_offset);
-    const size_t count = target_sec->sh_size / sizeof(sb::logger::config::MetadataEntry);
+    const size_t count = target_sec->sh_size / sizeof(sb::logger::wire::MetadataEntry);
 
     for (size_t i = 0; i < count; ++i) {
       Metadata meta;
@@ -135,7 +136,7 @@ int main(int argc, char* argv[]) {
   std::cout << "--- [decoder] Streaming Decoded Logs ---" << std::endl;
 
   while (input->good() && !input->eof()) {
-    sb::logger::config::PacketHeader header{};
+    sb::logger::wire::PacketHeader header{};
     input->read(reinterpret_cast<char*>(&header), sizeof(header));
     if (input->gcount() < static_cast<std::streamsize>(sizeof(header))) {
       break;
@@ -146,7 +147,7 @@ int main(int argc, char* argv[]) {
       input->read(payload.data(), header.payload_len);
     }
 
-    const std::string decoded = sb::logger::config::detail::decode_payload(
+    const std::string decoded = sb::logger::tools::decode_payload(
         std::string_view(payload.data(), payload.size()), elf_symbols.str_table);
 
     uintptr_t log_id = header.log_id;

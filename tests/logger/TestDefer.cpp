@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <fstream>
 
+#include "Decode.hpp"
 #include "logger/Logger.hpp"
 #include "logger/config/Async.hpp"
 #include "logger/config/Defer.hpp"
@@ -46,8 +47,8 @@ TEST(DeferTest, BinaryPacketGeneration) {
   EXPECT_STREQ(__start_sb_defmt[hdr2.log_id].domain, "TestDeferDomain");
   EXPECT_STREQ(__start_sb_defmt[hdr2.log_id].level, "W");
 
-  EXPECT_EQ(sb::logger::config::detail::decode_payload(payload1, str_table), "Binary deferred string 999");
-  EXPECT_EQ(sb::logger::config::detail::decode_payload(payload2, str_table), "Warn pi=3.14159 ok=true ch=X");
+  EXPECT_EQ(sb::logger::tools::decode_payload(payload1, str_table), "Binary deferred string 999");
+  EXPECT_EQ(sb::logger::tools::decode_payload(payload2, str_table), "Warn pi=3.14159 ok=true ch=X");
 
   std::filesystem::remove(log_filename);
 }
@@ -77,7 +78,7 @@ TEST(DeferTest, AsyncDeferComposition) {
   ASSERT_TRUE(static_cast<bool>(in.read(payload.data(), hdr.payload_len)));
 
   EXPECT_EQ(hdr.payload_len, 10U);
-  EXPECT_EQ(sb::logger::config::detail::decode_payload(payload, str_table),
+  EXPECT_EQ(sb::logger::tools::decode_payload(payload, str_table),
             "Async + Defer composition string 777");
 
   std::filesystem::remove(log_filename);
@@ -137,7 +138,7 @@ TEST(DeferTest, AllArgTypesRoundTrip) {
   const std::string_view str_table(__start_sb_defmt_str,
                                    static_cast<size_t>(__stop_sb_defmt_str - __start_sb_defmt_str));
 
-  const std::string decoded = detail::decode_payload(oss.str(), str_table);
+  const std::string decoded = sb::logger::tools::decode_payload(oss.str(), str_table);
   EXPECT_EQ(decoded,
             "prefix=true false -7 -300 -100000 -9000000000 250 60000 4000000000 12345678901234 1.5 2.25 dyn (null) "
             "(3,4) 0xdeadbeef");
@@ -148,21 +149,21 @@ TEST(DeferTest, HandlesTruncatedAndUnknownPayloadsSafely) {
 
   // Unknown tag
   std::string bad_tag(1, static_cast<char>(0xFE));
-  EXPECT_NE(detail::decode_payload(bad_tag).find("unknown tag"), std::string::npos);
+  EXPECT_NE(sb::logger::tools::decode_payload(bad_tag).find("unknown tag"), std::string::npos);
 
   // Truncated int32 (only 2 bytes instead of 4)
   std::string trunc_i32;
   trunc_i32.push_back(static_cast<char>(sb::logger::config::ArgType::Int32));
   trunc_i32.push_back(0x01);
   trunc_i32.push_back(0x02);
-  EXPECT_NE(detail::decode_payload(trunc_i32).find("truncated"), std::string::npos);
+  EXPECT_NE(sb::logger::tools::decode_payload(trunc_i32).find("truncated"), std::string::npos);
 
   // Out-of-bounds deferred string id
   std::string bad_str_id;
   bad_str_id.push_back(static_cast<char>(sb::logger::config::ArgType::DeferredStr));
   uint32_t huge_id = 0x12345678;
   bad_str_id.append(reinterpret_cast<const char*>(&huge_id), sizeof(huge_id));
-  EXPECT_NE(detail::decode_payload(bad_str_id, "abc").find("unknown str"), std::string::npos);
+  EXPECT_NE(sb::logger::tools::decode_payload(bad_str_id, "abc").find("unknown str"), std::string::npos);
 }
 
 TEST(DeferTest, DeferredLiteralWorksWithStandardOstream) {

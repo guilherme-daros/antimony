@@ -1,17 +1,12 @@
 #ifndef SB_LOGGER_LOGGER_HPP
 #define SB_LOGGER_LOGGER_HPP
 
-#include <filesystem>
-#include <functional>
-#include <iomanip>
-#include <ios>
-#include <iostream>
-#include <mutex>
-#include <ostream>
+// The front end: filters by level, captures the call site and passes each record to a delivery.
+#include <cstdint>
 #include <source_location>
 #include <sstream>
 #include <string_view>
-#include <thread>
+#include <type_traits>
 
 #include "Level.hpp"
 #include "config/Async.hpp"
@@ -19,22 +14,17 @@
 #include "config/Defer.hpp"
 #include "config/Output.hpp"
 #include "config/Timing.hpp"
+#include "delivery/Buffered.hpp"
+#include "delivery/Direct.hpp"
+#include "encode/Text.hpp"
+#include "platform/Posix.hpp"
 
 #include "types/StringLiteral.hpp"
 
 namespace sb::logger {
 
 namespace utils {
-inline auto get_thread_id() -> uint64_t { return std::hash<std::thread::id>{}(std::this_thread::get_id()) % 1000000; }
-
-inline auto get_pos(const std::string_view path) -> std::string_view {
-  constexpr char separator = std::filesystem::path::preferred_separator;
-  if (auto pos = path.rfind(separator); pos != std::string_view::npos) {
-    return path.substr(pos + 1);
-  }
-  return path;
-}
-
+inline auto get_thread_id() -> uint64_t { return platform::Posix::context_id(); }
 }  // namespace utils
 
 constexpr auto is_async = []<typename T>() { return std::is_same_v<T, config::Async>; };
@@ -44,19 +34,28 @@ template <types::StringLiteral domain, typename... Configs>
 class Logger {
   using Output = config::Output<Configs...>;
   using Timing = config::Timing<Configs...>;
-  using Buffer = config::Buffer<Configs...>;
 
   static constexpr bool has_async = sb::meta::any_of<is_async, Configs...>;
   static constexpr bool has_defer = sb::meta::any_of<is_defer, Configs...>;
+  static constexpr std::size_t buffer_size = config::Buffer<Configs...>::max_size;
+
+  static Output output_;
+
+  // Binary records ignore the buffer option.
+  using Delivery = std::conditional_t<
+      has_async, delivery::Async<output_>,
+      std::conditional_t<(buffer_size > 0 && !has_defer), delivery::Buffered<output_, buffer_size>,
+                         delivery::Direct<output_>>>;
 
   template <Level level_v, types::StringLiteral file_v, uint32_t line_v>
   class LogImpl {
    public:
-    LogImpl(std::ostream &output, std::mutex &mtx, const uint64_t id, std::string_view path = {})
-        : output_(output), mtx_(mtx), id_(id), timing_(), enabled_(logging_level >= level_v) {
+    explicit LogImpl(const uint64_t id, std::string_view path = {})
+        : id_(id), timing_(), enabled_(logging_level >= level_v) {
+      output_.stream();  // a file is opened by its first log statement, even a filtered one
       if constexpr (!has_defer) {
         if (enabled_) {
-          file_number_ = utils::get_pos(path);
+          file_ = encode::file_name(path);
         }
       }
     }
@@ -68,62 +67,10 @@ class Logger {
 
       if constexpr (has_defer) {
         using Meta = config::LogMetadata<domain, level_v, file_v, line_v>;
-        const auto start_addr = reinterpret_cast<uintptr_t>(__start_sb_defmt);
-        const uint32_t log_id =
-            (start_addr != 0)
-                ? static_cast<uint32_t>(
-                      (reinterpret_cast<uintptr_t>(Meta::entry_ptr()) - start_addr) / sizeof(config::MetadataEntry))
-                : 0;
-        std::string payload = os.str();
-        const uint16_t payload_len = static_cast<uint16_t>(payload.size());
-
-        config::PacketHeader header{log_id, payload_len};
-        std::string packet;
-        packet.append(reinterpret_cast<const char*>(&header), sizeof(header));
-        packet.append(payload);
-
-        if constexpr (has_async) {
-          async_queue_.push([packet](std::ostream& stream) {
-            stream.write(packet.data(), packet.size());
-          });
-        } else {
-          std::scoped_lock lock{mtx_};
-          output_.write(packet.data(), packet.size());
-          output_.flush();
-        }
-        return;
-      }
-
-      constexpr auto default_light = std::string_view{"\033[0;m"};
-      std::ostringstream context;
-
-      context << "[" << std::setw(timing_.width()) << timing_.get() << "]";
-      context << " ";
-      context << "[" << std::setw(6) << id_ << "]";
-      context << " ";
-      context << std::setw(30) << std::right << domain.data;
-      context << " ";
-      context << to_color(level_v) << " " << to_string(level_v) << " " << default_light;
-      context << " ";
-      context << std::setw(20) << std::left << file_number_;
-      context << " ";
-
-      if constexpr (has_async) {
-        std::string msg = context.str() + os.str() + "\n";
-        async_queue_.push([msg](std::ostream& stream) {
-          stream << msg;
-        });
-      } else if constexpr (Buffer::max_size > 0) {
-        flush_at_exit();
-        std::scoped_lock lock{mtx_};
-        buffer_.append(context.str() + os.str() + "\n");
-        if (buffer_.should_flush()) {
-          output_ << buffer_.get_buffer() << std::flush;
-          buffer_.clear();
-        }
+        Delivery::deliver(encode::make_packet(encode::log_id(Meta::entry_ptr()), os.str()));
       } else {
-        std::scoped_lock lock{mtx_};
-        output_ << context.str() + os.str() << std::endl;
+        Delivery::deliver(encode::format_line(timing_.get(), timing_.width(), id_, domain.data, level_v, file_,
+                                              os.str()));
       }
     }
 
@@ -140,40 +87,17 @@ class Logger {
     }
 
    private:
-    std::mutex &mtx_;
     std::ostringstream os;
-    std::ostream &output_;
-    std::string_view file_number_;
+    std::string_view file_;
     const uint64_t id_;
     const Timing timing_;
     const bool enabled_;
   };
 
-  static Output output_;
-  static Buffer buffer_;
-  static inline config::AsyncQueue async_queue_{output_.stream()};
-
-  // Writes out what is still buffered when the program exits normally (not on abort or an unhandled signal).
-  // Created on first use, after the output stream, so it is destroyed before the stream is.
-  static void flush_at_exit() {
-    static const struct Flusher {
-      ~Flusher() { flush(); }
-    } flusher;
-  }
-
  public:
   static Level logging_level;
 
-  static void flush() {
-    if constexpr (has_async) {
-      async_queue_.flush();
-    }
-    if constexpr (Buffer::max_size > 0) {
-      std::scoped_lock lock{output_.mutex()};
-      output_.stream() << buffer_.get_buffer() << std::flush;
-      buffer_.clear();
-    }
-  }
+  static void flush() { Delivery::flush(); }
 
   // Text output takes the caller's location at run time. An explicit file_v (see SB_LOG) takes precedence.
   template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
@@ -182,7 +106,7 @@ class Logger {
     requires(!has_defer)
   {
     const std::string_view path = file_v.view() == "?" ? std::string_view{loc.file_name()} : file_v.view();
-    return LogImpl<Level::Debug, file_v, line_v>(output_.stream(), output_.mutex(), id, path);
+    return LogImpl<Level::Debug, file_v, line_v>(id, path);
   }
 
   // Deferred output needs the location at compile time: use SB_LOG, otherwise it is recorded as "?:0".
@@ -190,7 +114,7 @@ class Logger {
   static auto Debug(const uint64_t id = utils::get_thread_id())
     requires(has_defer)
   {
-    return LogImpl<Level::Debug, file_v, line_v>(output_.stream(), output_.mutex(), id);
+    return LogImpl<Level::Debug, file_v, line_v>(id);
   }
 
   template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
@@ -199,14 +123,14 @@ class Logger {
     requires(!has_defer)
   {
     const std::string_view path = file_v.view() == "?" ? std::string_view{loc.file_name()} : file_v.view();
-    return LogImpl<Level::Info, file_v, line_v>(output_.stream(), output_.mutex(), id, path);
+    return LogImpl<Level::Info, file_v, line_v>(id, path);
   }
 
   template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
   static auto Info(const uint64_t id = utils::get_thread_id())
     requires(has_defer)
   {
-    return LogImpl<Level::Info, file_v, line_v>(output_.stream(), output_.mutex(), id);
+    return LogImpl<Level::Info, file_v, line_v>(id);
   }
 
   template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
@@ -215,14 +139,14 @@ class Logger {
     requires(!has_defer)
   {
     const std::string_view path = file_v.view() == "?" ? std::string_view{loc.file_name()} : file_v.view();
-    return LogImpl<Level::Warning, file_v, line_v>(output_.stream(), output_.mutex(), id, path);
+    return LogImpl<Level::Warning, file_v, line_v>(id, path);
   }
 
   template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
   static auto Warning(const uint64_t id = utils::get_thread_id())
     requires(has_defer)
   {
-    return LogImpl<Level::Warning, file_v, line_v>(output_.stream(), output_.mutex(), id);
+    return LogImpl<Level::Warning, file_v, line_v>(id);
   }
 
   template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
@@ -231,14 +155,14 @@ class Logger {
     requires(!has_defer)
   {
     const std::string_view path = file_v.view() == "?" ? std::string_view{loc.file_name()} : file_v.view();
-    return LogImpl<Level::Error, file_v, line_v>(output_.stream(), output_.mutex(), id, path);
+    return LogImpl<Level::Error, file_v, line_v>(id, path);
   }
 
   template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
   static auto Error(const uint64_t id = utils::get_thread_id())
     requires(has_defer)
   {
-    return LogImpl<Level::Error, file_v, line_v>(output_.stream(), output_.mutex(), id);
+    return LogImpl<Level::Error, file_v, line_v>(id);
   }
 };
 
@@ -247,9 +171,6 @@ Level Logger<domain, Configs...>::logging_level = Level::Info;
 
 template <types::StringLiteral domain, typename... Configs>
 config::Output<Configs...> Logger<domain, Configs...>::output_;
-
-template <types::StringLiteral domain, typename... Configs>
-config::Buffer<Configs...> Logger<domain, Configs...>::buffer_;
 
 }  // namespace sb::logger
 

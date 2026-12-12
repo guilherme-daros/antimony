@@ -224,6 +224,17 @@ the wire format, so they should ship in the same release.
 Also touched: `scripts/amalgamate.py`, `CMakeLists.txt`, the release workflow, examples, README, and the logger use
 in `sb::event`.
 
+### Progress
+
+**Phases 0 and 1 are done.**
+- `tests/logger/TestGolden.cpp` pins the exact output, and passed unchanged before and after the split.
+- `wire/`, `encode/`, `delivery/`, `transport/` and `platform/` exist. The `config/` headers keep the current option
+  names as thin aliases until phase 2 replaces them.
+- Decoding moved to `tools/Decode.hpp`, so `decode_payload` is no longer part of `sb_logger.hpp`.
+- State is still owned per logger type, so the async race is still there until phase 2.
+- `scripts/check_baremetal.sh` compiles `Level.hpp`, `wire/Format.hpp` and `platform/Concept.hpp` for a Cortex-M4.
+  `Logger.hpp` does not build there yet; CI reports this without failing.
+
 ## 8. Assumptions
 
 Taken from our discussion; correct any that are wrong.

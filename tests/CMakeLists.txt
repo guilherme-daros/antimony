@@ -32,6 +32,7 @@ if(ANTIMONY_BUILD_TESTS)
     logger/TestGolden.cpp
   )
   target_link_libraries(sb-logger-tests PRIVATE sb::logger gtest_main)
+  target_include_directories(sb-logger-tests PRIVATE ${CMAKE_SOURCE_DIR}/libs/logger/tools)
   gtest_discover_tests(sb-logger-tests)
 
   add_executable(sb-event-tests event/TestEvent.cpp)

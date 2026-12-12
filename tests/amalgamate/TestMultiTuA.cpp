@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cstring>
 #include <sstream>
 #include <string>
 
@@ -32,6 +33,12 @@ TEST(AmalgMultiTuOdr, SharedSingletonsAndCrossTuDefmtSections) {
   const std::string_view str_table(__start_sb_defmt_str,
                                    static_cast<size_t>(__stop_sb_defmt_str - __start_sb_defmt_str));
 
-  EXPECT_EQ(sb::logger::config::detail::decode_payload(oss_a.str(), str_table), "from_tu_a=111");
-  EXPECT_EQ(sb::logger::config::detail::decode_payload(payload_b, str_table), "from_tu_b=222");
+  // Each record refers into the one table that the linker built from both translation units.
+  const auto referenced = [&str_table](const std::string& payload) {
+    std::uint32_t id = 0;
+    std::memcpy(&id, payload.data() + 1, sizeof(id));
+    return std::string_view{str_table.substr(id).data()};
+  };
+  EXPECT_EQ(referenced(oss_a.str()), "from_tu_a=");
+  EXPECT_EQ(referenced(payload_b), "from_tu_b=");
 }

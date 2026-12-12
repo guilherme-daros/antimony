@@ -2,11 +2,11 @@
 #define SB_LOGGER_CONFIG_OUTPUT_HPP
 
 #include <concepts>
-#include <fstream>
-#include <iostream>
 #include <mutex>
 #include <ostream>
 
+#include "logger/transport/Console.hpp"
+#include "logger/transport/File.hpp"
 #include "meta/Meta.hpp"
 #include "types/StringLiteral.hpp"
 
@@ -18,34 +18,10 @@ concept IsOutput = requires(T t) {
   { t.stream() } -> std::same_as<std::ostream&>;
 };
 
-class Console {
- public:
-  using Default = Console;
-
-  auto stream() -> std::ostream& {
-    static auto& pStream = std::cout;
-    return pStream;
-  }
-
-  auto mutex() -> std::mutex& { return mtx_; }
-
- private:
-  inline static std::mutex mtx_;
-};
+using transport::Console;
 
 template <types::StringLiteral FilePath>
-class File {
- public:
-  auto stream() -> std::ostream& {
-    static std::ofstream ofs{FilePath.data, std::ios::out | std::ios::app};
-    return ofs;
-  }
-
-  auto mutex() -> std::mutex& { return mtx_; }
-
- private:
-  inline static std::mutex mtx_;
-};
+using File = transport::File<FilePath>;
 
 constexpr auto is_output = []<typename T>() { return IsOutput<T>; };
 
