@@ -28,14 +28,17 @@ class AsyncQueue {
   }
 
   void push(Task task) {
+    {
+      std::scoped_lock lock{mutex_};
+      ++pending_count_;  // counted before the worker can see it, so the count never goes below zero
+    }
     while (!ring_buffer_.try_push(task)) {
       std::this_thread::yield();
     }
     {
-      std::scoped_lock lock{mutex_};
-      ++pending_count_;
+      std::scoped_lock lock{mutex_};  // the worker is now either asleep or will see the task
     }
-    cv_.notify_one();
+    cv_.notify_all();  // flush() waits on the same condition variable
   }
 
   void flush() {

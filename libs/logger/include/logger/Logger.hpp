@@ -52,11 +52,11 @@ class Logger {
   template <Level level_v, types::StringLiteral file_v, uint32_t line_v>
   class LogImpl {
    public:
-    LogImpl(std::ostream &output, std::mutex &mtx, const uint64_t id)
+    LogImpl(std::ostream &output, std::mutex &mtx, const uint64_t id, std::string_view path = {})
         : output_(output), mtx_(mtx), id_(id), timing_(), enabled_(logging_level >= level_v) {
       if constexpr (!has_defer) {
         if (enabled_) {
-          file_number_ = utils::get_pos(file_v.data);
+          file_number_ = utils::get_pos(path);
         }
       }
     }
@@ -114,6 +114,7 @@ class Logger {
           stream << msg;
         });
       } else if constexpr (Buffer::max_size > 0) {
+        flush_at_exit();
         std::scoped_lock lock{mtx_};
         buffer_.append(context.str() + os.str() + "\n");
         if (buffer_.should_flush()) {
@@ -152,6 +153,14 @@ class Logger {
   static Buffer buffer_;
   static inline config::AsyncQueue async_queue_{output_.stream()};
 
+  // Writes out what is still buffered when the program exits normally (not on abort or an unhandled signal).
+  // Created on first use, after the output stream, so it is destroyed before the stream is.
+  static void flush_at_exit() {
+    static const struct Flusher {
+      ~Flusher() { flush(); }
+    } flusher;
+  }
+
  public:
   static Level logging_level;
 
@@ -160,28 +169,75 @@ class Logger {
       async_queue_.flush();
     }
     if constexpr (Buffer::max_size > 0) {
+      std::scoped_lock lock{output_.mutex()};
       output_.stream() << buffer_.get_buffer() << std::flush;
       buffer_.clear();
     }
   }
 
-  template <types::StringLiteral file_v = __FILE__, uint32_t line_v = __LINE__>
-  static auto Debug(const uint64_t id = utils::get_thread_id()) {
+  // Text output takes the caller's location at run time. An explicit file_v (see SB_LOG) takes precedence.
+  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
+  static auto Debug(const uint64_t id = utils::get_thread_id(),
+                   const std::source_location loc = std::source_location::current())
+    requires(!has_defer)
+  {
+    const std::string_view path = file_v.view() == "?" ? std::string_view{loc.file_name()} : file_v.view();
+    return LogImpl<Level::Debug, file_v, line_v>(output_.stream(), output_.mutex(), id, path);
+  }
+
+  // Deferred output needs the location at compile time: use SB_LOG, otherwise it is recorded as "?:0".
+  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
+  static auto Debug(const uint64_t id = utils::get_thread_id())
+    requires(has_defer)
+  {
     return LogImpl<Level::Debug, file_v, line_v>(output_.stream(), output_.mutex(), id);
   }
 
-  template <types::StringLiteral file_v = __FILE__, uint32_t line_v = __LINE__>
-  static auto Info(const uint64_t id = utils::get_thread_id()) {
+  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
+  static auto Info(const uint64_t id = utils::get_thread_id(),
+                  const std::source_location loc = std::source_location::current())
+    requires(!has_defer)
+  {
+    const std::string_view path = file_v.view() == "?" ? std::string_view{loc.file_name()} : file_v.view();
+    return LogImpl<Level::Info, file_v, line_v>(output_.stream(), output_.mutex(), id, path);
+  }
+
+  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
+  static auto Info(const uint64_t id = utils::get_thread_id())
+    requires(has_defer)
+  {
     return LogImpl<Level::Info, file_v, line_v>(output_.stream(), output_.mutex(), id);
   }
 
-  template <types::StringLiteral file_v = __FILE__, uint32_t line_v = __LINE__>
-  static auto Warning(const uint64_t id = utils::get_thread_id()) {
+  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
+  static auto Warning(const uint64_t id = utils::get_thread_id(),
+                     const std::source_location loc = std::source_location::current())
+    requires(!has_defer)
+  {
+    const std::string_view path = file_v.view() == "?" ? std::string_view{loc.file_name()} : file_v.view();
+    return LogImpl<Level::Warning, file_v, line_v>(output_.stream(), output_.mutex(), id, path);
+  }
+
+  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
+  static auto Warning(const uint64_t id = utils::get_thread_id())
+    requires(has_defer)
+  {
     return LogImpl<Level::Warning, file_v, line_v>(output_.stream(), output_.mutex(), id);
   }
 
-  template <types::StringLiteral file_v = __FILE__, uint32_t line_v = __LINE__>
-  static auto Error(const uint64_t id = utils::get_thread_id()) {
+  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
+  static auto Error(const uint64_t id = utils::get_thread_id(),
+                   const std::source_location loc = std::source_location::current())
+    requires(!has_defer)
+  {
+    const std::string_view path = file_v.view() == "?" ? std::string_view{loc.file_name()} : file_v.view();
+    return LogImpl<Level::Error, file_v, line_v>(output_.stream(), output_.mutex(), id, path);
+  }
+
+  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
+  static auto Error(const uint64_t id = utils::get_thread_id())
+    requires(has_defer)
+  {
     return LogImpl<Level::Error, file_v, line_v>(output_.stream(), output_.mutex(), id);
   }
 };
@@ -196,6 +252,9 @@ template <types::StringLiteral domain, typename... Configs>
 config::Buffer<Configs...> Logger<domain, Configs...>::buffer_;
 
 }  // namespace sb::logger
+
+// Logs with the call site fixed at compile time, which deferred loggers need: SB_LOG(MyLogger, Info) << "..."_d;
+#define SB_LOG(logger, level, ...) logger::template level<__FILE__, __LINE__>(__VA_ARGS__)
 
 #include "specializations/Disable.hpp"
 

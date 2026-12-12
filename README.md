@@ -28,7 +28,11 @@ Download `antimony-<version>.zip` from GitHub Releases and include any header wi
 // #include "antimony.hpp"
 ```
 
-For deferred binary logging (`sb::logger::config::Defer` + `"..."_d`), pipe output through `decoder`:
+For deferred binary logging (`sb::logger::config::Defer` + `"..."_d`), log through `SB_LOG` so the call site is recorded (a plain `Info()` call decodes as `?:0`):
+```cpp
+SB_LOG(DeferLogger, Info) << "Deferred log entry string "_d << 100;
+```
+Then pipe the output through `decoder`:
 ```bash
 ./my_app_stripped | ./decoder --elf ./my_app
 ```

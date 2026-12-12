@@ -16,7 +16,7 @@ def main() -> int:
 
     # 1. Verify zero deferred/domain/file strings remain in stripped binary
     stripped_bytes = pathlib.Path(args.stripped).read_bytes()
-    for forbidden in (b"Deferred log entry string", b"Deferred warning message", b"DeferApp", b"Logger.hpp"):
+    for forbidden in (b"Deferred log entry string", b"Deferred warning message", b"DeferApp", b"Logger.hpp", b"Main.cpp"):
         if forbidden in stripped_bytes:
             print(f"FAIL: Found forbidden string {forbidden!r} inside {args.stripped}", file=sys.stderr)
             return 1
@@ -36,6 +36,10 @@ def main() -> int:
             return 1
         if "[DeferApp] [W]" not in out or "Deferred warning message 3.14159" not in out:
             print(f"FAIL ({binary}): Missing Warning decoded line:\n{out}", file=sys.stderr)
+            return 1
+
+        if "Main.cpp:" not in out:
+            print(f"FAIL ({binary}): Decoded lines do not name the call site:\n{out}", file=sys.stderr)
             return 1
 
     print("PASS: DeferApp_stripped has zero leaked strings and decodes identically via standalone decoder.")

@@ -41,14 +41,15 @@ class Timestamp {
  public:
   using Default = Timestamp;
   auto get() const -> std::string_view {
-    const auto now = std::chrono::system_clock::now();
-    const auto ms = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()) % 100;
-    const auto s = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
-
     static thread_local std::string timestamp_str;
-
-    timestamp_str = std::format("{:%H:%M}:{}:{:0>3}", now, ms.count(), s.count());
+    timestamp_str = format(std::chrono::system_clock::now());
     return timestamp_str;
+  }
+  static auto format(std::chrono::system_clock::time_point now) -> std::string {
+    const auto s = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()) % 60;
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
+
+    return std::format("{:%H:%M}:{:0>2}:{:0>3}", now, s.count(), ms.count());
   }
   constexpr auto width() const -> uint8_t { return timestamp_width; }
 

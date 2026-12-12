@@ -37,3 +37,21 @@ TEST(OutputTest, FileOutputSink) {
 
   std::filesystem::remove(log_filename);
 }
+
+TEST(OutputTest, ReportsCallerFile) {
+  constexpr const char* log_filename = "test_location.log";
+  std::filesystem::remove(log_filename);
+  using LocationLogger = sb::logger::Logger<"Location", sb::logger::config::File<"test_location.log">>;
+
+  LocationLogger::Info() << "plain call";
+  SB_LOG(LocationLogger, Info) << "macro call";
+
+  std::ifstream in(log_filename);
+  std::string line;
+  for (int i = 0; i < 2; ++i) {
+    ASSERT_TRUE(static_cast<bool>(std::getline(in, line)));
+    EXPECT_NE(line.find("TestOutput.cpp"), std::string::npos) << line;
+    EXPECT_EQ(line.find("Logger.hpp"), std::string::npos) << line;
+  }
+  std::filesystem::remove(log_filename);
+}

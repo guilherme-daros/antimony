@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <gtest/gtest.h>
 #include <filesystem>
 #include <fstream>
@@ -75,5 +76,26 @@ TEST(BufferTest, ManualFlushing) {
 
   EXPECT_TRUE(line.find("Buffered message prior to flush") != std::string::npos);
 
+  std::filesystem::remove(log_filename);
+}
+
+TEST(BufferTest, FlushesAtExit) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  constexpr const char* log_filename = "test_exit_flush.log";
+  std::filesystem::remove(log_filename);
+  using ExitLogger = sb::logger::Logger<"Exit", sb::logger::config::File<"test_exit_flush.log">,
+                                        sb::logger::config::BufferConfig<4096>>;
+
+  EXPECT_EXIT(
+      {
+        ExitLogger::Info() << "last words";
+        std::exit(0);
+      },
+      ::testing::ExitedWithCode(0), "");
+
+  std::ifstream in(log_filename);
+  std::string line;
+  ASSERT_TRUE(static_cast<bool>(std::getline(in, line)));
+  EXPECT_NE(line.find("last words"), std::string::npos);
   std::filesystem::remove(log_filename);
 }

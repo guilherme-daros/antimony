@@ -171,3 +171,34 @@ TEST(DeferTest, DeferredLiteralWorksWithStandardOstream) {
   oss << "plain stream "_d << 42;
   EXPECT_EQ(oss.str(), "plain stream 42");
 }
+
+TEST(DeferTest, RecordsCallSite) {
+  constexpr const char* log_filename = "test_defer_location.bin";
+  std::filesystem::remove(log_filename);
+  using SiteLogger = sb::logger::Logger<"SiteDomain",
+                                        sb::logger::config::File<"test_defer_location.bin">,
+                                        sb::logger::config::Defer>;
+
+  const uint32_t first_line = __LINE__ + 1;
+  SB_LOG(SiteLogger, Info) << 1;
+  SB_LOG(SiteLogger, Info) << 2;
+  SiteLogger::Info() << 3;
+
+  std::ifstream in(log_filename, std::ios::binary);
+  const auto next_entry = [&in]() -> const sb::logger::config::MetadataEntry& {
+    sb::logger::config::PacketHeader header{};
+    in.read(reinterpret_cast<char*>(&header), sizeof(header));
+    in.ignore(header.payload_len);
+    return __start_sb_defmt[header.log_id];
+  };
+
+  const auto& first = next_entry();
+  EXPECT_STREQ(first.file, "TestDefer.cpp");
+  EXPECT_EQ(first.line, first_line);
+  EXPECT_EQ(next_entry().line, first_line + 1);
+  const auto& plain = next_entry();
+  EXPECT_STREQ(plain.file, "?");
+  EXPECT_EQ(plain.line, 0U);
+
+  std::filesystem::remove(log_filename);
+}

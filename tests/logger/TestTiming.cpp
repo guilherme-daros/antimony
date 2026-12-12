@@ -20,3 +20,9 @@ TEST(TimingTest, UptimeFormat) {
   EXPECT_FALSE(formatted.empty());
   EXPECT_GT(uptime.width(), 0u);
 }
+
+TEST(TimingTest, TimestampSecondsAndMillis) {
+  using namespace std::chrono;
+  const system_clock::time_point tp{hours{26} + minutes{3} + seconds{7} + milliseconds{45}};
+  EXPECT_EQ(sb::logger::config::Timestamp::format(tp), "02:03:07:045");
+}

@@ -15,8 +15,8 @@ using DeferLogger = sb::logger::Logger<"DeferApp", cfg::Defer, cfg::Console>;
 int main() {
   DeferLogger::logging_level = sb::logger::Level::Debug;
 
-  DeferLogger::Info() << "Deferred log entry string "_d << 100;
-  DeferLogger::Warning() << "Deferred warning message "_d << 3.14159;
+  SB_LOG(DeferLogger, Info) << "Deferred log entry string "_d << 100;
+  SB_LOG(DeferLogger, Warning) << "Deferred warning message "_d << 3.14159;
 
   return 0;
 }

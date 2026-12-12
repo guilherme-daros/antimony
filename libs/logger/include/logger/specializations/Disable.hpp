@@ -28,10 +28,22 @@ class Logger<domain, Configs...> {
  public:
   static inline constexpr auto logging_level = -1;
 
-  class Debug : public Log {};
-  class Info : public Log {};
-  class Warning : public Log {};
-  class Error : public Log {};
+  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
+  static auto Debug(const uint64_t = 0) -> Log {
+    return {};
+  }
+  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
+  static auto Info(const uint64_t = 0) -> Log {
+    return {};
+  }
+  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
+  static auto Warning(const uint64_t = 0) -> Log {
+    return {};
+  }
+  template <types::StringLiteral file_v = "?", uint32_t line_v = 0>
+  static auto Error(const uint64_t = 0) -> Log {
+    return {};
+  }
 };
 
 }  // namespace sb::logger
