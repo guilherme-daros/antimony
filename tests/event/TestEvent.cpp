@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
+#include <vector>
 
 #include "event/Listen.hpp"
 #include "event/Notifier.hpp"
@@ -102,7 +103,7 @@ TEST(EventSignalManagerTest, DeliversSigusr1AndIdempotentEnable) {
   for (int i = 0; i < 200 && receiver.count.load() == 0; ++i) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
-  sb::event::DefaultBus::wait();
+  sb::system::SignalBus::wait();
 
   EXPECT_EQ(receiver.count.load(), 1);
 }
@@ -546,4 +547,54 @@ TEST(EventRegistryTest, ACallbackMayDestroyTheNextListener) {
   sb::event::NotifySync<Removal>();
   EXPECT_EQ(victim, nullptr);
   EXPECT_EQ(last.calls, 1);
+}
+
+TEST(EventSignalManagerTest, ASlowEventDoesNotDelaySignals) {
+  ASSERT_TRUE(sb::system::SignalManager::enable(sb::system::Signal::Enum::SIGUSR1).has_value());
+  sb::event::Listening<Usr1Receiver> receiver;
+  gate = false;
+  sb::event::Listening<Gated<Lossy>> slow;  // holds up its own bus until the gate opens
+  sb::event::Notify<Load<Lossy>>(0);
+
+  ASSERT_EQ(std::raise(SIGUSR1), 0);
+  for (int i = 0; i < 200 && receiver.count.load() == 0; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(receiver.count.load(), 1);
+  gate = true;
+  Lossy::wait();
+}
+
+TEST(EventSignalManagerTest, EverySignalIsDeliveredOrCountedAsDropped) {
+  ASSERT_TRUE(sb::system::SignalManager::enable(sb::system::Signal::Enum::SIGUSR1).has_value());
+  sb::event::Listening<Usr1Receiver> receiver;
+  const std::size_t dropped_before = sb::system::SignalManager::dropped();
+  constexpr std::size_t kRaised = 100000;
+  for (std::size_t i = 0; i < kRaised; ++i) std::raise(SIGUSR1);
+
+  const auto accounted = [&] {
+    return static_cast<std::size_t>(receiver.count.load()) + sb::system::SignalManager::dropped() - dropped_before;
+  };
+  for (int i = 0; i < 1000 && accounted() < kRaised; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(accounted(), kRaised);
+}
+
+TEST(EventSignalManagerTest, EnableFromSeveralThreads) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(
+      {
+        std::vector<std::thread> threads;
+        std::atomic<bool> ok{true};
+        for (const auto s : {sb::system::Signal::Enum::SIGUSR1, sb::system::Signal::Enum::SIGUSR2,
+                             sb::system::Signal::Enum::SIGHUP, sb::system::Signal::Enum::SIGWINCH}) {
+          threads.emplace_back([s, &ok] {
+            if (!sb::system::SignalManager::enable(s)) ok = false;
+          });
+        }
+        for (auto& thread : threads) thread.join();
+        std::_Exit(ok ? 0 : 1);
+      },
+      ::testing::ExitedWithCode(0), "");
 }

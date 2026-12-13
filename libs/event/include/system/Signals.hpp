@@ -105,6 +105,9 @@ inline constexpr int SIGSYS = sb::system::detail::kSIGSYS;
 
 #include "event/Notifier.hpp"
 namespace sb::system {
+// Signal listeners run on a bus of their own, so that other events do not hold them up.
+using SignalBus = sb::event::Bus<sb::event::Name<"signals">>;
+
 class Signal {
  public:
   enum class Enum {
@@ -140,6 +143,7 @@ class Signal {
   };
 
   struct SIGHUP {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGHUP;
     virtual ~SIGHUP() = default;
     virtual auto onSIGHUP() -> void = 0;
@@ -147,6 +151,7 @@ class Signal {
   };
 
   struct SIGINT {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGINT;
     virtual ~SIGINT() = default;
     virtual auto onSIGINT() -> void = 0;
@@ -154,6 +159,7 @@ class Signal {
   };
 
   struct SIGQUIT {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGQUIT;
     virtual ~SIGQUIT() = default;
     virtual auto onSIGQUIT() -> void = 0;
@@ -161,6 +167,7 @@ class Signal {
   };
 
   struct SIGILL {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGILL;
     virtual ~SIGILL() = default;
     virtual auto onSIGILL() -> void = 0;
@@ -168,6 +175,7 @@ class Signal {
   };
 
   struct SIGTRAP {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGTRAP;
     virtual ~SIGTRAP() = default;
     virtual auto onSIGTRAP() -> void = 0;
@@ -175,6 +183,7 @@ class Signal {
   };
 
   struct SIGABRT {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGABRT;
     virtual ~SIGABRT() = default;
     virtual auto onSIGABRT() -> void = 0;
@@ -182,6 +191,7 @@ class Signal {
   };
 
   struct SIGBUS {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGBUS;
     virtual ~SIGBUS() = default;
     virtual auto onSIGBUS() -> void = 0;
@@ -189,6 +199,7 @@ class Signal {
   };
 
   struct SIGFPE {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGFPE;
     virtual ~SIGFPE() = default;
     virtual auto onSIGFPE() -> void = 0;
@@ -196,6 +207,7 @@ class Signal {
   };
 
   struct SIGUSR1 {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGUSR1;
     virtual ~SIGUSR1() = default;
     virtual auto onSIGUSR1() -> void = 0;
@@ -203,6 +215,7 @@ class Signal {
   };
 
   struct SIGSEGV {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGSEGV;
     virtual ~SIGSEGV() = default;
     virtual auto onSIGSEGV() -> void = 0;
@@ -210,6 +223,7 @@ class Signal {
   };
 
   struct SIGUSR2 {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGUSR2;
     virtual ~SIGUSR2() = default;
     virtual auto onSIGUSR2() -> void = 0;
@@ -217,6 +231,7 @@ class Signal {
   };
 
   struct SIGPIPE {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGPIPE;
     virtual ~SIGPIPE() = default;
     virtual auto onSIGPIPE() -> void = 0;
@@ -224,6 +239,7 @@ class Signal {
   };
 
   struct SIGALRM {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGALRM;
     virtual ~SIGALRM() = default;
     virtual auto onSIGALRM() -> void = 0;
@@ -231,6 +247,7 @@ class Signal {
   };
 
   struct SIGTERM {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGTERM;
     virtual ~SIGTERM() = default;
     virtual auto onSIGTERM() -> void = 0;
@@ -238,6 +255,7 @@ class Signal {
   };
 
   struct SIGSTKFLT {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGSTKFLT;
     virtual ~SIGSTKFLT() = default;
     virtual auto onSIGSTKFLT() -> void = 0;
@@ -245,6 +263,7 @@ class Signal {
   };
 
   struct SIGCHLD {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGCHLD;
     virtual ~SIGCHLD() = default;
     virtual auto onSIGCHLD() -> void = 0;
@@ -252,6 +271,7 @@ class Signal {
   };
 
   struct SIGCONT {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGCONT;
     virtual ~SIGCONT() = default;
     virtual auto onSIGCONT() -> void = 0;
@@ -259,6 +279,7 @@ class Signal {
   };
 
   struct SIGTSTP {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGTSTP;
     virtual ~SIGTSTP() = default;
     virtual auto onSIGTSTP() -> void = 0;
@@ -266,6 +287,7 @@ class Signal {
   };
 
   struct SIGTTIN {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGTTIN;
     virtual ~SIGTTIN() = default;
     virtual auto onSIGTTIN() -> void = 0;
@@ -273,6 +295,7 @@ class Signal {
   };
 
   struct SIGTTOU {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGTTOU;
     virtual ~SIGTTOU() = default;
     virtual auto onSIGTTOU() -> void = 0;
@@ -280,6 +303,7 @@ class Signal {
   };
 
   struct SIGURG {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGURG;
     virtual ~SIGURG() = default;
     virtual auto onSIGURG() -> void = 0;
@@ -287,6 +311,7 @@ class Signal {
   };
 
   struct SIGXCPU {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGXCPU;
     virtual ~SIGXCPU() = default;
     virtual auto onSIGXCPU() -> void = 0;
@@ -294,6 +319,7 @@ class Signal {
   };
 
   struct SIGXFSZ {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGXFSZ;
     virtual ~SIGXFSZ() = default;
     virtual auto onSIGXFSZ() -> void = 0;
@@ -301,6 +327,7 @@ class Signal {
   };
 
   struct SIGVTALRM {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGVTALRM;
     virtual ~SIGVTALRM() = default;
     virtual auto onSIGVTALRM() -> void = 0;
@@ -308,6 +335,7 @@ class Signal {
   };
 
   struct SIGPROF {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGPROF;
     virtual ~SIGPROF() = default;
     virtual auto onSIGPROF() -> void = 0;
@@ -315,6 +343,7 @@ class Signal {
   };
 
   struct SIGWINCH {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGWINCH;
     virtual ~SIGWINCH() = default;
     virtual auto onSIGWINCH() -> void = 0;
@@ -322,6 +351,7 @@ class Signal {
   };
 
   struct SIGPOLL {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGPOLL;
     virtual ~SIGPOLL() = default;
     virtual auto onSIGPOLL() -> void = 0;
@@ -329,6 +359,7 @@ class Signal {
   };
 
   struct SIGPWR {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGPWR;
     virtual ~SIGPWR() = default;
     virtual auto onSIGPWR() -> void = 0;
@@ -336,6 +367,7 @@ class Signal {
   };
 
   struct SIGSYS {
+    using Bus = SignalBus;
     constexpr static auto I = Enum::SIGSYS;
     virtual ~SIGSYS() = default;
     virtual auto onSIGSYS() -> void = 0;
