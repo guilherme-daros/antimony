@@ -4,14 +4,15 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <csignal>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
-#include <vector>
 
 #include "logger/Level.hpp"
 #include "logger/Logger.hpp"
@@ -35,15 +36,17 @@ class SignalManager final : public sb::types::Singleton<SignalManager> {
     write_fd_.store(pipe_fds_[1]);
 
     // Before the bridge thread, so that the bus outlives it: it notifies until this object is destroyed.
-    sb::event::DefaultBus::start();
+    SignalBus::start();
 
     bridge_thread_ = std::thread(&SignalManager::bridge_thread, this);
   }
 
   ~SignalManager() {
     // Stop handlers from writing to a descriptor that is about to be closed and may be reused.
-    for (const auto s : enabled_signals_) {
-      std::signal(static_cast<int>(s), SIG_DFL);
+    for (int signum = 1; signum < 32; ++signum) {
+      if ((enabled_.load() & bit(signum)) != 0) {
+        std::signal(signum, SIG_DFL);
+      }
     }
     write_fd_.store(-1);
     ::close(pipe_fds_[1]);
@@ -56,20 +59,24 @@ class SignalManager final : public sb::types::Singleton<SignalManager> {
   }
 
  public:
+  // Safe to call from several threads.
   static auto enable(Signal::Enum s) -> Result<void> {
-    if (std::find(enabled_signals_.begin(), enabled_signals_.end(), s) != enabled_signals_.end()) {
-      return {};
-    }
-
+    const int signum = static_cast<int>(s);
     Instance();  // build the pipe and thread here, not inside the first signal handler
 
-    if (install(static_cast<int>(s)) != 0) {
-      return std::unexpected("Failed to register signal handler for signal " + std::to_string(static_cast<int>(s)));
+    const std::scoped_lock lock{mutex_};
+    if (signum > 0 && signum < 32 && (enabled_.load() & bit(signum)) != 0) {
+      return {};
     }
-
-    enabled_signals_.emplace_back(s);
+    if (install(signum) != 0) {
+      return std::unexpected("Failed to register signal handler for signal " + std::to_string(signum));
+    }
+    enabled_.fetch_or(bit(signum));
     return {};
   }
+
+  // Signals that arrived faster than they could be passed on, and were lost.
+  static auto dropped() -> std::size_t { return dropped_.load(); }
 
  private:
   static auto install(int signum) -> int {
@@ -104,14 +111,22 @@ class SignalManager final : public sb::types::Singleton<SignalManager> {
   }
 
   static auto posix_signal_handler(int signum) -> void {
-    // Only async-signal-safe calls are allowed here.
+    // Only async-signal-safe calls are allowed here: write() and lock-free atomics.
     const int saved_errno = errno;
-    [[maybe_unused]] const auto n = ::write(write_fd_.load(), &signum, sizeof(signum));
+    if (::write(write_fd_.load(), &signum, sizeof(signum)) != static_cast<ssize_t>(sizeof(signum))) {
+      dropped_.fetch_add(1);
+    }
     errno = saved_errno;
   }
 
+  static constexpr auto bit(int signum) -> std::uint32_t { return std::uint32_t{1} << signum; }
+
+  static_assert(std::atomic<std::size_t>::is_always_lock_free && std::atomic<int>::is_always_lock_free);
+
   std::thread bridge_thread_;
-  inline static std::vector<Signal::Enum> enabled_signals_;
+  inline static std::mutex mutex_;
+  inline static std::atomic<std::uint32_t> enabled_{0};
+  inline static std::atomic<std::size_t> dropped_{0};
   inline static std::atomic<int> write_fd_{-1};
   int pipe_fds_[2];
 };

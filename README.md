@@ -109,7 +109,7 @@ listener.Wait();  // destruction drops notifications that are still queued
 
 Where callbacks run is set by the event's bus: `using Bus = sb::event::Bus<...>;` inside the event, or `DefaultBus`. An `Async` bus has one thread of its own, so its callbacks run one at a time and in order; a `Queued` bus runs them in `Bus::poll()`, a `Direct` bus at once. `Bus::wait()` waits for what is queued. What a listener throws is logged with `Error()`, or goes to your `OnError<Handler>`. `Notify` rejects views and reference parameters; `NotifySync` takes both. Nothing is allocated: a queue has a fixed number of slots (`Async<64>`, `Queued<16>`) of `MaxEvent<64>` bytes. A full `Async` queue blocks the sender unless you choose `Overflow::Drop`; a full `Queued` queue, and a callback notifying its own full bus, drop and count in `Bus::dropped()`.
 
-Enable each signal you listen for by name with `SignalManager::enable()`. A real crash (`SIGSEGV`, `abort()`, ...) will likely end the process before a listener runs.
+Enable each signal you listen for by name with `SignalManager::enable()`. Signal listeners run on `sb::system::SignalBus`, apart from other events, and `SignalManager::dropped()` counts signals that came faster than they could be passed on. A real crash (`SIGSEGV`, `abort()`, ...) will likely end the process before a listener runs.
 
 ### Build, test & amalgamate from source
 ```bash
