@@ -66,7 +66,7 @@ jobs:
           apt-get update
           apt-get install -y gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib qemu-system-arm g++
 
-      - name: Compile the logger for Cortex-M0 and M4
+      - name: Compile the logger and events for Cortex-M0 and M4
         run: ./scripts/check_baremetal.sh
 
       - name: Run the example in QEMU and decode its logs

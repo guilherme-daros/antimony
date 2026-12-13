@@ -6,6 +6,7 @@
 #include <tuple>
 #include <utility>
 #include "Notifier.hpp"
+#include "dispatch/Subscription.hpp"
 
 namespace sb::event {
 template <typename T>
