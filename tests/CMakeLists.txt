@@ -62,6 +62,23 @@ if(ANTIMONY_BUILD_TESTS)
   add_compile_fail_test(small-queue SMALL_QUEUE "the queue is too small for one record")
   add_compile_fail_test(bad-port BAD_PORT "Port needs static void write")
 
+  function(add_event_compile_fail_test NAME DEFINE MESSAGE)
+    set(includes "")
+    foreach(lib types meta container logger event)
+      list(APPEND includes "-I${CMAKE_SOURCE_DIR}/libs/${lib}/include")
+    endforeach()
+    add_test(NAME compile-fail-event-${NAME}
+      COMMAND ${CMAKE_CXX_COMPILER} -std=c++23 -fsyntax-only ${includes} -D${DEFINE}
+        "${CMAKE_CURRENT_SOURCE_DIR}/event/compile_fail/BadBuses.cpp")
+    set_tests_properties(compile-fail-event-${NAME} PROPERTIES PASS_REGULAR_EXPRESSION "${MESSAGE}")
+  endfunction()
+
+  add_event_compile_fail_test(view VIEW "a view would dangle while queued")
+  add_event_compile_fail_test(reference REFERENCE "for a reference parameter use")
+  add_event_compile_fail_test(unknown-option UNKNOWN_OPTION "not a delivery, platform, error handler or name")
+  add_event_compile_fail_test(two-deliveries TWO_DELIVERIES "more than one delivery")
+  add_event_compile_fail_test(empty-queue EMPTY_QUEUE "Slots must be at least 1")
+
   add_executable(sb-event-tests event/TestEvent.cpp)
   target_link_libraries(sb-event-tests PRIVATE sb::event gtest_main)
   gtest_discover_tests(sb-event-tests)

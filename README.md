@@ -107,6 +107,8 @@ sb::event::Notify<MyEvent>();
 listener.Wait();  // destruction drops notifications that are still queued
 ```
 
+Where callbacks run is set by the event's bus: `using Bus = sb::event::Bus<...>;` inside the event, or `DefaultBus`. An `Async` bus has one thread of its own, so its callbacks run one at a time and in order; a `Queued` bus runs them in `Bus::poll()`, a `Direct` bus at once. `Bus::wait()` waits for what is queued. What a listener throws is logged with `Error()`, or goes to your `OnError<Handler>`. `Notify` rejects views and reference parameters; `NotifySync` takes both.
+
 Enable each signal you listen for by name with `SignalManager::enable()`. A real crash (`SIGSEGV`, `abort()`, ...) will likely end the process before a listener runs.
 
 ### Build, test & amalgamate from source

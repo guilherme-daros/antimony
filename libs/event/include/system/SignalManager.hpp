@@ -34,6 +34,9 @@ class SignalManager final : public sb::types::Singleton<SignalManager> {
     ::fcntl(pipe_fds_[1], F_SETFL, O_NONBLOCK);
     write_fd_.store(pipe_fds_[1]);
 
+    // Before the bridge thread, so that the bus outlives it: it notifies until this object is destroyed.
+    sb::event::DefaultBus::start();
+
     bridge_thread_ = std::thread(&SignalManager::bridge_thread, this);
   }
 

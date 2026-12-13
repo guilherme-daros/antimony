@@ -2,6 +2,7 @@
 #define SB_EVENT_DISPATCH_REGISTRY_HPP
 
 // Who listens to T.
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
@@ -51,7 +52,10 @@ class Registry {
     return subscriptions;
   }
 
-  static auto list() -> List& { return list_; }
+  static auto size() -> std::size_t {
+    const Guard guard{lock_};
+    return list_.size();
+  }
 
  private:
   static inline List list_;
