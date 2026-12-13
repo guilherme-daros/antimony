@@ -13,7 +13,9 @@
 #include <thread>
 #include <vector>
 
+#include "logger/Level.hpp"
 #include "logger/Logger.hpp"
+#include "logger/Sink.hpp"
 #include "system/Signals.hpp"
 #include "types/Result.hpp"
 #include "types/Singleton.hpp"
@@ -66,25 +68,6 @@ class SignalManager final : public sb::types::Singleton<SignalManager> {
     return {};
   }
 
-  static auto enableAll() -> Result<void> {
-    Instance();
-
-    for (auto i = 1; i <= 31; i++) {
-      // The kernel does not allow these two to be caught.
-      if (i == static_cast<int>(Signal::Enum::SIGKILL) || i == static_cast<int>(Signal::Enum::SIGSTOP)) {
-        continue;
-      }
-      if (install(i) != 0) {
-        return std::unexpected("Failed to register signal handler for signal " + std::to_string(i));
-      }
-      if (std::find(enabled_signals_.begin(), enabled_signals_.end(), static_cast<Signal::Enum>(i)) ==
-          enabled_signals_.end()) {
-        enabled_signals_.emplace_back(static_cast<Signal::Enum>(i));
-      }
-    }
-    return {};
-  }
-
  private:
   static auto install(int signum) -> int {
     struct sigaction sa = {};
@@ -103,10 +86,9 @@ class SignalManager final : public sb::types::Singleton<SignalManager> {
   }
 
   auto bridge_thread() -> void {
-    using BridgeThread = sb::logger::Logger<"BridgeThread">;
-    BridgeThread::logging_level = sb::logger::Level::Debug;
+    using BridgeThread = sb::logger::Logger<"BridgeThread", sb::logger::ConsoleSink, sb::logger::Level::Warning>;
 
-    BridgeThread::Debug() << "Started.";
+    BridgeThread::Info() << "Started.";
     int signum;
 
     while (::read(pipe_fds_[0], &signum, sizeof(signum)) > 0) {
@@ -115,7 +97,7 @@ class SignalManager final : public sb::types::Singleton<SignalManager> {
       sb::system::Notify(sig);
     }
 
-    BridgeThread::Debug() << "Finished.";
+    BridgeThread::Info() << "Finished.";
   }
 
   static auto posix_signal_handler(int signum) -> void {

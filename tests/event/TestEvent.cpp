@@ -8,6 +8,7 @@
 #include <csignal>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 
 #include "event/Listen.hpp"
 #include "event/Notifier.hpp"
@@ -25,14 +26,8 @@ struct TestEventB {
   void operator()(int a, int b) { onTestEventB(a, b); }
 };
 
-class SyncReceiver final : public sb::event::Listen<TestEventA, TestEventB> {
+class SyncReceiver : public sb::event::Listen<TestEventA, TestEventB> {
  public:
-  SyncReceiver() : Listen(this) {}
-  ~SyncReceiver() {
-    Listen::Wait();
-    Listen::StopListening();
-  }
-
   void onTestEventA(int x) override { sum_a.fetch_add(x, std::memory_order_relaxed); }
   void onTestEventB(int a, int b) override { sum_b.fetch_add(a + b, std::memory_order_relaxed); }
 
@@ -40,25 +35,13 @@ class SyncReceiver final : public sb::event::Listen<TestEventA, TestEventB> {
   std::atomic<int> sum_b{0};
 };
 
-class ThrowingReceiver final : public sb::event::Listen<TestEventA> {
+class ThrowingReceiver : public sb::event::Listen<TestEventA> {
  public:
-  ThrowingReceiver() : Listen(this) {}
-  ~ThrowingReceiver() {
-    Listen::Wait();
-    Listen::StopListening();
-  }
-
   void onTestEventA(int) override { throw std::runtime_error("intentional listener failure"); }
 };
 
-class Usr1Receiver final : public sb::event::Listen<sb::system::Signal::SIGUSR1> {
+class Usr1Receiver : public sb::event::Listen<sb::system::Signal::SIGUSR1> {
  public:
-  Usr1Receiver() : Listen(this) {}
-  ~Usr1Receiver() {
-    Listen::Wait();
-    Listen::StopListening();
-  }
-
   void onSIGUSR1() override { count.fetch_add(1, std::memory_order_relaxed); }
 
   std::atomic<int> count{0};
@@ -68,8 +51,8 @@ class Usr1Receiver final : public sb::event::Listen<sb::system::Signal::SIGUSR1>
 
 TEST(EventNotifierTest, SyncAsyncMultipleEventsAndRaiiUnregister) {
   {
-    SyncReceiver r1;
-    SyncReceiver r2;
+    sb::event::Listening<SyncReceiver> r1;
+    sb::event::Listening<SyncReceiver> r2;
 
     sb::event::NotifySync<TestEventA>(10);
     EXPECT_EQ(r1.sum_a.load(), 10);
@@ -93,8 +76,8 @@ TEST(EventNotifierTest, SyncAsyncMultipleEventsAndRaiiUnregister) {
 }
 
 TEST(EventNotifierTest, ExceptionInOneListenerDoesNotBreakOthers) {
-  ThrowingReceiver bad;
-  SyncReceiver good;
+  sb::event::Listening<ThrowingReceiver> bad;
+  sb::event::Listening<SyncReceiver> good;
 
   EXPECT_NO_THROW(sb::event::NotifySync<TestEventA>(7));
   EXPECT_EQ(good.sum_a.load(), 7);
@@ -110,7 +93,7 @@ TEST(EventSignalManagerTest, DeliversSigusr1AndIdempotentEnable) {
   auto r2 = sb::system::SignalManager::enable(sb::system::Signal::Enum::SIGUSR1);
   ASSERT_TRUE(r2.has_value());
 
-  Usr1Receiver receiver;
+  sb::event::Listening<Usr1Receiver> receiver;
   ASSERT_EQ(std::raise(static_cast<int>(sb::system::Signal::Enum::SIGUSR1)), 0);
 
   // Wait up to 2 seconds for bridge thread -> ThreadPool delivery
@@ -122,18 +105,15 @@ TEST(EventSignalManagerTest, DeliversSigusr1AndIdempotentEnable) {
   EXPECT_EQ(receiver.count.load(), 1);
 }
 
-TEST(EventSignalManagerTest, EnableAllSkipsUncatchableSignals) {
+TEST(EventSignalManagerTest, CrashSignalIsHandledOnce) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
-  // Runs in a child process, so that the handlers do not outlive the test.
+  // Runs in a child process, so that the handler does not outlive the test.
   EXPECT_EXIT(
       {
-        const auto result = sb::system::SignalManager::enableAll();
-        struct sigaction last = {};
+        const auto result = sb::system::SignalManager::enable(sb::system::Signal::Enum::SIGSEGV);
         struct sigaction segv = {};
-        ::sigaction(31, nullptr, &last);
-        ::sigaction(11, nullptr, &segv);
-        const bool ok = result.has_value() && last.sa_handler != SIG_DFL && segv.sa_handler != SIG_DFL &&
-                        (segv.sa_flags & SA_RESETHAND) != 0;
+        ::sigaction(SIGSEGV, nullptr, &segv);
+        const bool ok = result.has_value() && segv.sa_handler != SIG_DFL && (segv.sa_flags & SA_RESETHAND) != 0;
         std::_Exit(ok ? 0 : 1);
       },
       ::testing::ExitedWithCode(0), "");
@@ -148,11 +128,8 @@ struct SlowEvent {
 std::atomic<int> slow_started{0};
 std::atomic<int> slow_finished{0};
 
-class SlowReceiver final : public sb::event::Listen<SlowEvent> {
+class SlowReceiver : public sb::event::Listen<SlowEvent> {
  public:
-  SlowReceiver() : Listen(this) {}
-  ~SlowReceiver() { StopListening(); }
-
   void onSlow() override {
     ++slow_started;
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -167,9 +144,8 @@ struct OnceEvent {
   void operator()() { onOnce(); }
 };
 
-class SelfRemoving final : public sb::event::Listen<OnceEvent> {
+class SelfRemoving : public sb::event::Listen<OnceEvent> {
  public:
-  SelfRemoving() : Listen(this) {}
   void onOnce() override {
     ++calls;
     StopListening();
@@ -180,7 +156,7 @@ class SelfRemoving final : public sb::event::Listen<OnceEvent> {
 
 TEST(EventNotifierTest, DestructionWaitsForRunningAndDropsQueued) {
   {
-    SlowReceiver receiver;
+    sb::event::Listening<SlowReceiver> receiver;
     for (int i = 0; i < 6; ++i) sb::event::Notify<SlowEvent>();
     while (slow_started == 0) std::this_thread::yield();
   }
@@ -192,7 +168,7 @@ TEST(EventNotifierTest, DestructionWaitsForRunningAndDropsQueued) {
 }
 
 TEST(EventNotifierTest, ListenerCanRemoveItselfFromItsCallback) {
-  SelfRemoving receiver;
+  sb::event::Listening<SelfRemoving> receiver;
   sb::event::NotifySync<OnceEvent>();
   sb::event::NotifySync<OnceEvent>();
   EXPECT_EQ(receiver.calls, 1);
@@ -217,4 +193,57 @@ TEST(EventSignalManagerTest, SignalNamesStayUsableAsValues) {
   static_assert(SIGTERM == 15);
   EXPECT_NE(std::signal(SIGWINCH, SIG_IGN), SIG_ERR);
   std::signal(SIGWINCH, SIG_DFL);
+}
+
+namespace {
+struct CtorEvent {
+  virtual void onCtorEvent() = 0;
+  void operator()() { onCtorEvent(); }
+};
+
+class CtorNotifier : public sb::event::Listen<CtorEvent> {
+ public:
+  explicit CtorNotifier(int start) : calls(start) { sb::event::NotifySync<CtorEvent>(); }
+  void onCtorEvent() override { ++calls; }
+  int calls;
+};
+
+struct LingerEvent {
+  virtual void onLinger() = 0;
+  void operator()() { onLinger(); }
+};
+
+std::atomic<bool> linger_removed{false};
+std::atomic<bool> linger_done{false};
+
+class Lingering : public sb::event::Listen<LingerEvent> {
+ public:
+  void onLinger() override {
+    StopListening();
+    linger_removed = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    linger_done = true;
+  }
+};
+}  // namespace
+
+TEST(EventNotifierTest, ListensOnlyOnceFullyConstructed) {
+  static_assert(std::is_abstract_v<CtorNotifier>);
+  static_assert(!std::is_copy_constructible_v<sb::event::Listening<CtorNotifier>>);
+  static_assert(!std::is_move_constructible_v<sb::event::Listening<CtorNotifier>>);
+
+  sb::event::Listening<CtorNotifier> receiver(10);
+  EXPECT_EQ(receiver.calls, 10);
+  sb::event::NotifySync<CtorEvent>();
+  EXPECT_EQ(receiver.calls, 11);
+}
+
+TEST(EventNotifierTest, DestructionWaitsForCallbackThatRemovedItself) {
+  {
+    sb::event::Listening<Lingering> receiver;
+    sb::event::Notify<LingerEvent>();
+    while (!linger_removed) std::this_thread::yield();
+  }
+  EXPECT_TRUE(linger_done.load());
+  sb::event::Listener<LingerEvent>::Wait();
 }

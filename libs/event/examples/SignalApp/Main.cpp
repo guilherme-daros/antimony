@@ -7,14 +7,8 @@ namespace {
 using AppLogger = sb::logger::Logger<"SignalApp">;
 }  // namespace
 
-class ObjectA final : public sb::event::Listen<sb::system::Signal::SIGINT> {
+class ObjectA : public sb::event::Listen<sb::system::Signal::SIGINT> {
  public:
-  ObjectA() : Listen(this) {}
-  ~ObjectA() {
-    Listen::Wait();
-    Listen::StopListening();
-  }
-
   void onSIGINT() override { LogA::Info() << "Received " << static_cast<int>(sb::system::Signal::SIGINT::I); }
 
  private:
@@ -30,9 +24,10 @@ int main() {
   }
 
   AppLogger::Debug() << "Creating ObjectA";
-  auto a = ObjectA();
+  sb::event::Listening<ObjectA> a;
 
   AppLogger::Debug() << "Halting MainThread";
   std::cin.get();
+  a.Wait();
   return 0;
 }

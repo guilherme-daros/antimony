@@ -100,13 +100,14 @@ stty -F /dev/ttyUSB0 115200 raw
 
 (Both a prebuilt Linux `x86_64` `decoder` binary and standalone `decoder.cpp` source are included in the release zip.)
 
-Listeners should call `Listen::StopListening()` in their destructor (after `Listen::Wait()` if queued notifications must still be delivered). It waits for callbacks running on other threads, which `~Listen` alone cannot do before your members are destroyed:
+A listener derives from `sb::event::Listen<Events...>` and is created as `sb::event::Listening<MyListener>`, which registers it once it is fully constructed and unregisters it before it is destroyed. It cannot be `final`, copied or moved.
 ```cpp
-~MyListener() {
-  Listen::Wait();
-  Listen::StopListening();
-}
+sb::event::Listening<MyListener> listener;
+sb::event::Notify<MyEvent>();
+listener.Wait();  // destruction drops notifications that are still queued
 ```
+
+Enable each signal you listen for by name with `SignalManager::enable()`. A real crash (`SIGSEGV`, `abort()`, ...) will likely end the process before a listener runs.
 
 ### Build, test & amalgamate from source
 ```bash

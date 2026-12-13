@@ -11,7 +11,9 @@
 #include <vector>
 
 #include "Subscription.hpp"
+#include "logger/Level.hpp"
 #include "logger/Logger.hpp"
+#include "logger/Sink.hpp"
 #include "types/ThreadPool.hpp"
 #include "types/Typename.hpp"
 
@@ -24,12 +26,12 @@ class Listener {
   static constexpr auto kName = sb::types::Typename<T>::get();
 
   using List = std::unordered_map<std::uintptr_t, std::shared_ptr<Subscription<T>>>;
-  using EventLogger = sb::logger::Logger<kName>;
+  using EventLogger = sb::logger::Logger<kName, sb::logger::ConsoleSink, sb::logger::Level::Warning>;
 
  public:
-  static auto Add(std::uintptr_t key, T* target) -> void {
+  static auto Add(std::uintptr_t key, T* target) -> std::shared_ptr<Subscription<T>> {
     std::lock_guard<std::mutex> lock(mtx_);
-    notify_list_.try_emplace(key, std::make_shared<Subscription<T>>(target));
+    return notify_list_.try_emplace(key, std::make_shared<Subscription<T>>(target)).first->second;
   }
 
   static auto Remove(std::uintptr_t key) -> void {
@@ -52,8 +54,6 @@ class Listener {
 
     sb::types::ThreadPool::SetConfig(2);
     auto& tp = sb::types::ThreadPool::Instance();
-
-    EventLogger::logging_level = logger::Level::Debug;
 
     EventLogger::Debug() << "Notifying";
     // Drop finished calls, so that the list does not grow when Wait() is never called.
