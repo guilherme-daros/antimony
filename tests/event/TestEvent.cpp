@@ -1,3 +1,6 @@
+#include <filesystem>
+#include <iterator>
+#include <string>
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -25,7 +28,10 @@ struct TestEventB {
 class SyncReceiver final : public sb::event::Listen<TestEventA, TestEventB> {
  public:
   SyncReceiver() : Listen(this) {}
-  ~SyncReceiver() { Listen::Wait(); }
+  ~SyncReceiver() {
+    Listen::Wait();
+    Listen::StopListening();
+  }
 
   void onTestEventA(int x) override { sum_a.fetch_add(x, std::memory_order_relaxed); }
   void onTestEventB(int a, int b) override { sum_b.fetch_add(a + b, std::memory_order_relaxed); }
@@ -37,7 +43,10 @@ class SyncReceiver final : public sb::event::Listen<TestEventA, TestEventB> {
 class ThrowingReceiver final : public sb::event::Listen<TestEventA> {
  public:
   ThrowingReceiver() : Listen(this) {}
-  ~ThrowingReceiver() { Listen::Wait(); }
+  ~ThrowingReceiver() {
+    Listen::Wait();
+    Listen::StopListening();
+  }
 
   void onTestEventA(int) override { throw std::runtime_error("intentional listener failure"); }
 };
@@ -45,7 +54,10 @@ class ThrowingReceiver final : public sb::event::Listen<TestEventA> {
 class Usr1Receiver final : public sb::event::Listen<sb::system::Signal::SIGUSR1> {
  public:
   Usr1Receiver() : Listen(this) {}
-  ~Usr1Receiver() { Listen::Wait(); }
+  ~Usr1Receiver() {
+    Listen::Wait();
+    Listen::StopListening();
+  }
 
   void onSIGUSR1() override { count.fetch_add(1, std::memory_order_relaxed); }
 
@@ -108,4 +120,101 @@ TEST(EventSignalManagerTest, DeliversSigusr1AndIdempotentEnable) {
   sb::event::Listener<sb::system::Signal::SIGUSR1>::Wait();
 
   EXPECT_EQ(receiver.count.load(), 1);
+}
+
+TEST(EventSignalManagerTest, EnableAllSkipsUncatchableSignals) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  // Runs in a child process, so that the handlers do not outlive the test.
+  EXPECT_EXIT(
+      {
+        const auto result = sb::system::SignalManager::enableAll();
+        struct sigaction last = {};
+        struct sigaction segv = {};
+        ::sigaction(31, nullptr, &last);
+        ::sigaction(11, nullptr, &segv);
+        const bool ok = result.has_value() && last.sa_handler != SIG_DFL && segv.sa_handler != SIG_DFL &&
+                        (segv.sa_flags & SA_RESETHAND) != 0;
+        std::_Exit(ok ? 0 : 1);
+      },
+      ::testing::ExitedWithCode(0), "");
+}
+
+namespace {
+struct SlowEvent {
+  virtual void onSlow() = 0;
+  void operator()() { onSlow(); }
+};
+
+std::atomic<int> slow_started{0};
+std::atomic<int> slow_finished{0};
+
+class SlowReceiver final : public sb::event::Listen<SlowEvent> {
+ public:
+  SlowReceiver() : Listen(this) {}
+  ~SlowReceiver() { StopListening(); }
+
+  void onSlow() override {
+    ++slow_started;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    if (state[0] == 'x') ++slow_finished;  // reads members, which must still be alive
+  }
+
+  std::string state = std::string(64, 'x');
+};
+
+struct OnceEvent {
+  virtual void onOnce() = 0;
+  void operator()() { onOnce(); }
+};
+
+class SelfRemoving final : public sb::event::Listen<OnceEvent> {
+ public:
+  SelfRemoving() : Listen(this) {}
+  void onOnce() override {
+    ++calls;
+    StopListening();
+  }
+  int calls = 0;
+};
+}  // namespace
+
+TEST(EventNotifierTest, DestructionWaitsForRunningAndDropsQueued) {
+  {
+    SlowReceiver receiver;
+    for (int i = 0; i < 6; ++i) sb::event::Notify<SlowEvent>();
+    while (slow_started == 0) std::this_thread::yield();
+  }
+  const int finished = slow_finished;
+  EXPECT_EQ(finished, slow_started.load());
+  sb::event::Listener<SlowEvent>::Wait();
+  EXPECT_EQ(slow_finished.load(), finished);
+  EXPECT_LT(finished, 6);
+}
+
+TEST(EventNotifierTest, ListenerCanRemoveItselfFromItsCallback) {
+  SelfRemoving receiver;
+  sb::event::NotifySync<OnceEvent>();
+  sb::event::NotifySync<OnceEvent>();
+  EXPECT_EQ(receiver.calls, 1);
+}
+
+TEST(EventSignalManagerTest, EnableBuildsManagerOutsideTheHandler) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(
+      {
+        const auto threads = [] {
+          return std::distance(std::filesystem::directory_iterator("/proc/self/task"), {});
+        };
+        const auto before = threads();
+        const auto result = sb::system::SignalManager::enable(sb::system::Signal::Enum::SIGUSR2);
+        std::_Exit(result.has_value() && threads() > before ? 0 : 1);
+      },
+      ::testing::ExitedWithCode(0), "");
+}
+
+TEST(EventSignalManagerTest, SignalNamesStayUsableAsValues) {
+  static_assert(SIGINT == static_cast<int>(sb::system::Signal::Enum::SIGINT));
+  static_assert(SIGTERM == 15);
+  EXPECT_NE(std::signal(SIGWINCH, SIG_IGN), SIG_ERR);
+  std::signal(SIGWINCH, SIG_DFL);
 }

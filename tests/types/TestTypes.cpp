@@ -156,3 +156,11 @@ TEST(TypesThreadPoolTest, EnqueueValuesVoidAndExceptions) {
   auto fut_err = pool.enqueue([]() -> int { throw std::runtime_error("pool_error"); });
   EXPECT_THROW(fut_err.get(), std::runtime_error);
 }
+
+TEST(TypesExceptionTest, WhatReturnsMessage) {
+  struct Tag {};
+  sb::types::Exception<Tag> e;
+  e.base_ += "boom";
+  const std::exception& as_base = e;
+  EXPECT_EQ(std::string(as_base.what()), e.base_);
+}

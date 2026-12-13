@@ -15,9 +15,12 @@ class SlotMap {
  public:
   using Index = std::conditional_t<(Capacity < 65535), uint16_t, uint32_t>;
 
+  // Wider than Index on purpose: a slot is retired when its generation wraps, and 16 bits wear out quickly.
+  using Generation = uint32_t;
+
   struct Ref {
     Index idx = 0;
-    Index gen = 0;
+    Generation gen = 0;
 
     bool is_null() const { return idx == 0; }
 
@@ -35,7 +38,7 @@ class SlotMap {
 
   struct Thing {
     alignas(T) std::byte storage[sizeof(T)];
-    Index gen = 1;
+    Generation gen = 1;
     bool active = false;
     union {
       Links tree;
@@ -128,40 +131,21 @@ class SlotMap {
 
     detach(h);
 
-    Index current = static_cast<Index>(h.idx);
-    Index startNode = static_cast<Index>(h.idx);
+    // Free leaves first, so that no link is read from a slot after it has gone back to the free list.
+    const Index start = static_cast<Index>(h.idx);
+    Index current = start;
 
-    while (current != 0) {
-      Index next_to_process = 0;
+    while (true) {
+      while (pool[current].tree.firstChild != 0) current = pool[current].tree.firstChild;
+      if (current == start) break;
 
-      if (pool[current].tree.firstChild != 0) {
-        next_to_process = pool[current].tree.firstChild;
-
-      } else if (current != startNode && pool[current].tree.nextSibling != 0) {
-        next_to_process = pool[current].tree.nextSibling;
-
-      } else {
-        Index tmp = current;
-        while (tmp != 0) {
-          Index p = pool[tmp].tree.parent;
-          if (p == 0 || tmp == startNode) {
-            next_to_process = 0;
-            break;
-          }
-
-          if (pool[p].tree.nextSibling != 0) {
-            next_to_process = pool[p].tree.nextSibling;
-            break;
-          }
-
-          tmp = p;
-        }
-      }
-
-      Index to_free = current;
-      current = next_to_process;
-      return_to_pool(to_free);
+      const Index parent = pool[current].tree.parent;
+      pool[parent].tree.firstChild = pool[current].tree.nextSibling;
+      return_to_pool(current);
+      current = parent;
     }
+
+    return_to_pool(start);
   }
 
   void attach(Ref hparent, Ref hchild) {

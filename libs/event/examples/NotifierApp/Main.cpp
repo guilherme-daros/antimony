@@ -30,7 +30,10 @@ class EventA {
 class ObjectA final : public sb::event::Listen<EventA> {
  public:
   ObjectA() : Listen(this) {}
-  ~ObjectA() { Listen::Wait(); }
+  ~ObjectA() {
+    Listen::Wait();
+    Listen::StopListening();
+  }
 
  private:
   using LogA = sb::logger::Logger<"LogA">;

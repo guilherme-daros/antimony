@@ -7,14 +7,12 @@ namespace sb::event {
 
 template <typename ListenerType, typename EventType>
 auto AddListener(ListenerType* listener) -> void {
-  auto& list = Listener<EventType>::notify_list();
-  list.insert({reinterpret_cast<std::uintptr_t>(listener), static_cast<EventType*>(listener)});
+  Listener<EventType>::Add(reinterpret_cast<std::uintptr_t>(listener), static_cast<EventType*>(listener));
 }
 
 template <typename ListenerType, typename EventType>
 auto RemoveListener(ListenerType* listener) -> void {
-  auto& list = Listener<EventType>::notify_list();
-  list.erase(reinterpret_cast<std::uintptr_t>(listener));
+  Listener<EventType>::Remove(reinterpret_cast<std::uintptr_t>(listener));
 }
 
 template <typename F, typename... Args>

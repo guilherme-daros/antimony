@@ -3,6 +3,42 @@
 
 #include <csignal>
 
+// The signal names become type names below, so the macros have to go. Each one comes back as a
+// constant of the same value, so that code such as std::signal(SIGINT, ...) keeps compiling.
+namespace sb::system::detail {
+inline constexpr int kSIGHUP = SIGHUP;
+inline constexpr int kSIGINT = SIGINT;
+inline constexpr int kSIGQUIT = SIGQUIT;
+inline constexpr int kSIGILL = SIGILL;
+inline constexpr int kSIGTRAP = SIGTRAP;
+inline constexpr int kSIGABRT = SIGABRT;
+inline constexpr int kSIGBUS = SIGBUS;
+inline constexpr int kSIGFPE = SIGFPE;
+inline constexpr int kSIGKILL = SIGKILL;
+inline constexpr int kSIGUSR1 = SIGUSR1;
+inline constexpr int kSIGSEGV = SIGSEGV;
+inline constexpr int kSIGUSR2 = SIGUSR2;
+inline constexpr int kSIGPIPE = SIGPIPE;
+inline constexpr int kSIGALRM = SIGALRM;
+inline constexpr int kSIGTERM = SIGTERM;
+inline constexpr int kSIGSTKFLT = SIGSTKFLT;
+inline constexpr int kSIGCHLD = SIGCHLD;
+inline constexpr int kSIGCONT = SIGCONT;
+inline constexpr int kSIGSTOP = SIGSTOP;
+inline constexpr int kSIGTSTP = SIGTSTP;
+inline constexpr int kSIGTTIN = SIGTTIN;
+inline constexpr int kSIGTTOU = SIGTTOU;
+inline constexpr int kSIGURG = SIGURG;
+inline constexpr int kSIGXCPU = SIGXCPU;
+inline constexpr int kSIGXFSZ = SIGXFSZ;
+inline constexpr int kSIGVTALRM = SIGVTALRM;
+inline constexpr int kSIGPROF = SIGPROF;
+inline constexpr int kSIGWINCH = SIGWINCH;
+inline constexpr int kSIGPOLL = SIGPOLL;
+inline constexpr int kSIGPWR = SIGPWR;
+inline constexpr int kSIGSYS = SIGSYS;
+}  // namespace sb::system::detail
+
 #undef SIGHUP
 #undef SIGINT
 #undef SIGQUIT
@@ -34,6 +70,38 @@
 #undef SIGPOLL
 #undef SIGPWR
 #undef SIGSYS
+
+inline constexpr int SIGHUP = sb::system::detail::kSIGHUP;
+inline constexpr int SIGINT = sb::system::detail::kSIGINT;
+inline constexpr int SIGQUIT = sb::system::detail::kSIGQUIT;
+inline constexpr int SIGILL = sb::system::detail::kSIGILL;
+inline constexpr int SIGTRAP = sb::system::detail::kSIGTRAP;
+inline constexpr int SIGABRT = sb::system::detail::kSIGABRT;
+inline constexpr int SIGBUS = sb::system::detail::kSIGBUS;
+inline constexpr int SIGFPE = sb::system::detail::kSIGFPE;
+inline constexpr int SIGKILL = sb::system::detail::kSIGKILL;
+inline constexpr int SIGUSR1 = sb::system::detail::kSIGUSR1;
+inline constexpr int SIGSEGV = sb::system::detail::kSIGSEGV;
+inline constexpr int SIGUSR2 = sb::system::detail::kSIGUSR2;
+inline constexpr int SIGPIPE = sb::system::detail::kSIGPIPE;
+inline constexpr int SIGALRM = sb::system::detail::kSIGALRM;
+inline constexpr int SIGTERM = sb::system::detail::kSIGTERM;
+inline constexpr int SIGSTKFLT = sb::system::detail::kSIGSTKFLT;
+inline constexpr int SIGCHLD = sb::system::detail::kSIGCHLD;
+inline constexpr int SIGCONT = sb::system::detail::kSIGCONT;
+inline constexpr int SIGSTOP = sb::system::detail::kSIGSTOP;
+inline constexpr int SIGTSTP = sb::system::detail::kSIGTSTP;
+inline constexpr int SIGTTIN = sb::system::detail::kSIGTTIN;
+inline constexpr int SIGTTOU = sb::system::detail::kSIGTTOU;
+inline constexpr int SIGURG = sb::system::detail::kSIGURG;
+inline constexpr int SIGXCPU = sb::system::detail::kSIGXCPU;
+inline constexpr int SIGXFSZ = sb::system::detail::kSIGXFSZ;
+inline constexpr int SIGVTALRM = sb::system::detail::kSIGVTALRM;
+inline constexpr int SIGPROF = sb::system::detail::kSIGPROF;
+inline constexpr int SIGWINCH = sb::system::detail::kSIGWINCH;
+inline constexpr int SIGPOLL = sb::system::detail::kSIGPOLL;
+inline constexpr int SIGPWR = sb::system::detail::kSIGPWR;
+inline constexpr int SIGSYS = sb::system::detail::kSIGSYS;
 
 #include "event/Listener.hpp"
 namespace sb::system {
