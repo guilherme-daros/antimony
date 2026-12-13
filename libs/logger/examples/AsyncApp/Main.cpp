@@ -3,9 +3,8 @@
 #include <chrono>
 
 #include "logger/Logger.hpp"
-#include "logger/config/Async.hpp"
 
-using AsyncLogger = sb::logger::Logger<"AsyncApp", sb::logger::config::Async>;
+using AsyncLogger = sb::logger::Logger<"AsyncApp", sb::logger::Sink<sb::logger::Async<>>>;
 
 int main() {
   AsyncLogger::logging_level = sb::logger::Level::Debug;

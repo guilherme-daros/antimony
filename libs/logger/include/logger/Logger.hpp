@@ -1,202 +1,203 @@
 #ifndef SB_LOGGER_LOGGER_HPP
 #define SB_LOGGER_LOGGER_HPP
 
-#include <filesystem>
-#include <functional>
-#include <iomanip>
-#include <ios>
-#include <iostream>
-#include <mutex>
-#include <ostream>
+// The front end: filters by level, captures the call site and passes each record to a sink.
+#include <atomic>
+#include <cstdint>
 #include <source_location>
-#include <sstream>
 #include <string_view>
-#include <thread>
 
+#include "CallSite.hpp"
+#include "Config.hpp"
 #include "Level.hpp"
-#include "config/Async.hpp"
-#include "config/Buffer.hpp"
-#include "config/Defer.hpp"
-#include "config/Output.hpp"
-#include "config/Timing.hpp"
+#include "Record.hpp"
+#include "Sink.hpp"
+#include "encode/Binary.hpp"
+#include "encode/Text.hpp"
+#include "encode/TextWriter.hpp"
 
 #include "types/StringLiteral.hpp"
 
+#if SB_LOGGER_OS
+#include <ostream>
+#endif
+
 namespace sb::logger {
 
-namespace utils {
-inline auto get_thread_id() -> uint64_t { return std::hash<std::thread::id>{}(std::this_thread::get_id()) % 1000000; }
+namespace detail {
+// The platform's own stream where it has one.
+template <typename Platform>
+struct TextStreamFor {
+  using type = TextWriter;
+};
+template <typename Platform>
+  requires requires { typename Platform::TextStream; }
+struct TextStreamFor<Platform> {
+  using type = typename Platform::TextStream;
+};
 
-inline auto get_pos(const std::string_view path) -> std::string_view {
-  constexpr char separator = std::filesystem::path::preferred_separator;
-  if (auto pos = path.rfind(separator); pos != std::string_view::npos) {
-    return path.substr(pos + 1);
+// What a compiled-out or discarded log statement streams into.
+struct NullLine {
+  template <typename T>
+  auto operator<<(const T&) const -> const NullLine& {
+    return *this;
   }
-  return path;
-}
+#if SB_LOGGER_OS
+  void operator<<(std::ostream& (*)(std::ostream&)) const {}
+#endif
+};
+}  // namespace detail
 
-}  // namespace utils
-
-constexpr auto is_async = []<typename T>() { return std::is_same_v<T, config::Async>; };
-constexpr auto is_defer = []<typename T>() { return std::is_same_v<T, config::Defer>; };
-
-template <types::StringLiteral domain, typename... Configs>
+// Domain names who is logging. Statements less severe than Floor are compiled out.
+template <types::StringLiteral Domain, typename SinkT = ConsoleSink, Level Floor = Level::Debug>
 class Logger {
-  using Output = config::Output<Configs...>;
-  using Timing = config::Timing<Configs...>;
-  using Buffer = config::Buffer<Configs...>;
+  static_assert(detail::is_sink<SinkT>,
+                "Logger: the second argument must be a sink. Wrap options in one: Logger<\"x\", Sink<File<\"a.log\">>>");
 
-  static constexpr bool has_async = sb::meta::any_of<is_async, Configs...>;
-  static constexpr bool has_defer = sb::meta::any_of<is_defer, Configs...>;
+  static constexpr bool is_binary = SinkT::Encoding::binary;
+  static constexpr bool stamped = [] {
+    if constexpr (is_binary) {
+      static_assert(SB_LOGGER_HAS_SECTIONS, "Binary logging needs GCC 14 or newer, or Clang");
+      return SinkT::Encoding::stamp != Stamp::None;
+    } else {
+      return false;
+    }
+  }();
+  static_assert(!is_binary || Domain.size() < sizeof(wire::MetadataEntry::domain),
+                "Logger: the domain does not fit in the metadata of a binary record");
 
-  template <Level level_v, types::StringLiteral file_v, uint32_t line_v>
+  template <Level level_v>
   class LogImpl {
+    using Platform = typename SinkT::Platform;
+    using Stream = typename detail::TextStreamFor<Platform>::type;
+
    public:
-    LogImpl(std::ostream &output, std::mutex &mtx, const uint64_t id)
-        : output_(output), mtx_(mtx), id_(id), timing_(), enabled_(logging_level >= level_v) {
-      if constexpr (!has_defer) {
-        if (enabled_) {
-          file_number_ = utils::get_pos(file_v.data);
+    // A text record: the line starts with everything that comes before the message.
+    LogImpl(const uint64_t id, std::string_view path)
+      requires(!is_binary)
+        : enabled_(logging_level.load(std::memory_order_relaxed) >= level_v), stream_(record_) {
+      SinkT::open();
+      if (enabled_) {
+        using Clock = typename SinkT::Encoding::Clock;
+        char time[24];
+        encode::write_prefix(record_, Clock::template now<Platform>(time), Clock::width, id, Domain.view(), level_v,
+                             encode::file_name(path));
+      }
+    }
+
+    // A binary record: space for the header, which the destructor fills in.
+    explicit LogImpl(const CallSite site)
+      requires(is_binary)
+        : enabled_(logging_level.load(std::memory_order_relaxed) >= level_v), stream_(record_), site_(site) {
+      SinkT::open();
+      if (enabled_) {
+        encode::begin_packet(record_);
+        if constexpr (stamped) {
+          encode::write_timestamp(record_, static_cast<uint32_t>(Platform::uptime_ms()));
         }
       }
     }
+
+    LogImpl(const LogImpl&) = delete;
+    auto operator=(const LogImpl&) -> LogImpl& = delete;
 
     ~LogImpl() {
       if (!enabled_) {
         return;
       }
 
-      if constexpr (has_defer) {
-        using Meta = config::LogMetadata<domain, level_v, file_v, line_v>;
-        const auto start_addr = reinterpret_cast<uintptr_t>(__start_sb_defmt);
-        const uint32_t log_id =
-            (start_addr != 0)
-                ? static_cast<uint32_t>(
-                      (reinterpret_cast<uintptr_t>(Meta::entry_ptr()) - start_addr) / sizeof(config::MetadataEntry))
-                : 0;
-        std::string payload = os.str();
-        const uint16_t payload_len = static_cast<uint16_t>(payload.size());
-
-        config::PacketHeader header{log_id, payload_len};
-        std::string packet;
-        packet.append(reinterpret_cast<const char*>(&header), sizeof(header));
-        packet.append(payload);
-
-        if constexpr (has_async) {
-          async_queue_.push([packet](std::ostream& stream) {
-            stream.write(packet.data(), packet.size());
-          });
-        } else {
-          std::scoped_lock lock{mtx_};
-          output_.write(packet.data(), packet.size());
-          output_.flush();
-        }
-        return;
-      }
-
-      constexpr auto default_light = std::string_view{"\033[0;m"};
-      std::ostringstream context;
-
-      context << "[" << std::setw(timing_.width()) << timing_.get() << "]";
-      context << " ";
-      context << "[" << std::setw(6) << id_ << "]";
-      context << " ";
-      context << std::setw(30) << std::right << domain.data;
-      context << " ";
-      context << to_color(level_v) << " " << to_string(level_v) << " " << default_light;
-      context << " ";
-      context << std::setw(20) << std::left << file_number_;
-      context << " ";
-
-      if constexpr (has_async) {
-        std::string msg = context.str() + os.str() + "\n";
-        async_queue_.push([msg](std::ostream& stream) {
-          stream << msg;
-        });
-      } else if constexpr (Buffer::max_size > 0) {
-        std::scoped_lock lock{mtx_};
-        buffer_.append(context.str() + os.str() + "\n");
-        if (buffer_.should_flush()) {
-          output_ << buffer_.get_buffer() << std::flush;
-          buffer_.clear();
-        }
+      if constexpr (is_binary) {
+        using Meta = encode::LogMetadata<Domain, level_v, stamped ? wire::kHasTimestamp : uint8_t{0}>;
+        encode::finish_packet(record_, encode::log_id(Meta::entry_ptr()), site_.file_hash, site_.line);
       } else {
-        std::scoped_lock lock{mtx_};
-        output_ << context.str() + os.str() << std::endl;
+        encode::finish_line(record_);
       }
+      SinkT::write(record_.view());
     }
 
     template <typename T>
-    LogImpl &operator<<(const T &token) {
+    auto operator<<(const T& token) -> LogImpl& {
       if (enabled_) {
-        if constexpr (has_defer) {
-          config::detail::serialize_arg(os, token);
+        if constexpr (is_binary) {
+          encode::serialize_arg<Stream, SinkT::max_record>(record_, token);
         } else {
-          os << token;
+          stream_.put(token);
         }
       }
       return *this;
     }
 
+#if SB_LOGGER_OS
+    // std::hex and friends are overloaded names, so they need a parameter type to be picked.
+    auto operator<<(std::ios_base& (*manipulator)(std::ios_base&)) -> LogImpl& {
+      if (enabled_) {
+        if constexpr (is_binary) {
+          encode::write_base(record_, manipulator);
+        } else {
+          stream_.put(manipulator);
+        }
+      }
+      return *this;
+    }
+#endif
+
    private:
-    std::mutex &mtx_;
-    std::ostringstream os;
-    std::ostream &output_;
-    std::string_view file_number_;
-    const uint64_t id_;
-    const Timing timing_;
+    Record<SinkT::max_record> record_;
     const bool enabled_;
+    Stream stream_;
+    CallSite site_{};
   };
 
-  static Output output_;
-  static Buffer buffer_;
-  static inline config::AsyncQueue async_queue_{output_.stream()};
+  template <Level level_v>
+  static constexpr bool compiled_in = SinkT::enabled && level_v <= Floor;
+
+  // A text record takes the caller's file name at run time.
+  template <Level level_v>
+  static auto text_line(uint64_t id, const std::source_location& loc) {
+    if constexpr (compiled_in<level_v>) {
+      return LogImpl<level_v>(id, loc.file_name());
+    } else {
+      return detail::NullLine{};
+    }
+  }
+
+  // A binary record carries the call site as integers fixed at compile time.
+  template <Level level_v>
+  static auto binary_line(CallSite site) {
+    if constexpr (compiled_in<level_v>) {
+      return LogImpl<level_v>(site);
+    } else {
+      return detail::NullLine{};
+    }
+  }
+
+  static auto context_id() -> uint64_t { return SinkT::Platform::context_id(); }
 
  public:
-  static Level logging_level;
+  static inline std::atomic<Level> logging_level{Level::Info};
 
-  static void flush() {
-    if constexpr (has_async) {
-      async_queue_.flush();
-    }
-    if constexpr (Buffer::max_size > 0) {
-      output_.stream() << buffer_.get_buffer() << std::flush;
-      buffer_.clear();
-    }
+  static void flush() { SinkT::flush(); }
+
+#define SB_LOGGER_LEVEL_FUNCTIONS(NAME)                                                                 \
+  static auto NAME(const uint64_t id = context_id(),                                                    \
+                   const std::source_location loc = std::source_location::current())                    \
+    requires(!is_binary)                                                                                \
+  {                                                                                                     \
+    return text_line<Level::NAME>(id, loc);                                                             \
+  }                                                                                                     \
+  static auto NAME(const CallSite site = CallSite::current())                                           \
+    requires(is_binary)                                                                                 \
+  {                                                                                                     \
+    return binary_line<Level::NAME>(site);                                                              \
   }
 
-  template <types::StringLiteral file_v = __FILE__, uint32_t line_v = __LINE__>
-  static auto Debug(const uint64_t id = utils::get_thread_id()) {
-    return LogImpl<Level::Debug, file_v, line_v>(output_.stream(), output_.mutex(), id);
-  }
-
-  template <types::StringLiteral file_v = __FILE__, uint32_t line_v = __LINE__>
-  static auto Info(const uint64_t id = utils::get_thread_id()) {
-    return LogImpl<Level::Info, file_v, line_v>(output_.stream(), output_.mutex(), id);
-  }
-
-  template <types::StringLiteral file_v = __FILE__, uint32_t line_v = __LINE__>
-  static auto Warning(const uint64_t id = utils::get_thread_id()) {
-    return LogImpl<Level::Warning, file_v, line_v>(output_.stream(), output_.mutex(), id);
-  }
-
-  template <types::StringLiteral file_v = __FILE__, uint32_t line_v = __LINE__>
-  static auto Error(const uint64_t id = utils::get_thread_id()) {
-    return LogImpl<Level::Error, file_v, line_v>(output_.stream(), output_.mutex(), id);
-  }
+  SB_LOGGER_LEVEL_FUNCTIONS(Debug)
+  SB_LOGGER_LEVEL_FUNCTIONS(Info)
+  SB_LOGGER_LEVEL_FUNCTIONS(Warning)
+  SB_LOGGER_LEVEL_FUNCTIONS(Error)
+#undef SB_LOGGER_LEVEL_FUNCTIONS
 };
 
-template <types::StringLiteral domain, typename... Configs>
-Level Logger<domain, Configs...>::logging_level = Level::Info;
-
-template <types::StringLiteral domain, typename... Configs>
-config::Output<Configs...> Logger<domain, Configs...>::output_;
-
-template <types::StringLiteral domain, typename... Configs>
-config::Buffer<Configs...> Logger<domain, Configs...>::buffer_;
-
 }  // namespace sb::logger
-
-#include "specializations/Disable.hpp"
 
 #endif  // SB_LOGGER_LOGGER_HPP

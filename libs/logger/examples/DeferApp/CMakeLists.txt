@@ -1,5 +1,8 @@
 add_executable(DeferApp Main.cpp)
 target_link_libraries(DeferApp PRIVATE sb::logger)
+if(ANTIMONY_BUILD_TOOLS)
+    sb_logger_add_dictionary(DeferApp SOURCES ${CMAKE_CURRENT_SOURCE_DIR})
+endif()
 
 if(CMAKE_OBJCOPY)
     add_custom_command(

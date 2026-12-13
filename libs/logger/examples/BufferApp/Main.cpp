@@ -1,8 +1,7 @@
 #include <iostream>
 #include "logger/Logger.hpp"
-#include "logger/config/Buffer.hpp"
 
-using Logger = sb::logger::Logger<"BufferApp", sb::logger::config::BufferConfig<2048>>;
+using Logger = sb::logger::Logger<"BufferApp", sb::logger::Sink<sb::logger::Buffered<2048>>>;
 
 int main() {
   Logger::logging_level = sb::logger::Level::Debug;
@@ -26,7 +25,7 @@ int main() {
   Logger::flush();
 
   std::cout << "--- Testing Auto-Flush ---" << std::endl;
-  using AutoFlushLogger = sb::logger::Logger<"AutoFlush", sb::logger::config::BufferConfig<50>>;
+  using AutoFlushLogger = sb::logger::Logger<"AutoFlush", sb::logger::Sink<sb::logger::Buffered<50>>>;
   AutoFlushLogger::logging_level = sb::logger::Level::Debug;
 
   std::cout << "Writing messages to small buffer (capacity 50)..." << std::endl;

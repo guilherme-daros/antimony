@@ -1,125 +1,127 @@
-#include <elf.h>
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <iostream>
-#include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include "logger/config/Defer.hpp"
+#include "Decode.hpp"
+#include "Dictionary.hpp"
+#include "logger/framing/Cobs.hpp"
+#include "logger/wire/Format.hpp"
 
 namespace {
 
-struct Metadata {
-  std::string domain;
-  std::string level;
-  std::string file;
-  uint32_t line{0};
-};
+using sb::logger::tools::Dictionary;
 
-struct ElfSymbols {
-  std::map<uintptr_t, Metadata> metadata;
-  std::string str_table;
-};
+void print_record(sb::logger::wire::PacketHeader header, std::string_view arguments, const Dictionary& dictionary,
+                  std::string_view prefix) {
+  header.log_id = sb::logger::wire::little_endian(header.log_id);
+  header.file_hash = sb::logger::wire::little_endian(header.file_hash);
+  header.line = sb::logger::wire::little_endian(header.line);
 
-auto parse_elf(const std::string& elf_path) -> ElfSymbols {
-  ElfSymbols result;
+  const auto it = dictionary.entries.find(header.log_id);
+  const bool known = it != dictionary.entries.end();
 
-  int fd = open(elf_path.c_str(), O_RDONLY);
-  if (fd < 0) {
-    std::cerr << "[decoder] Error: cannot open ELF file: " << elf_path << std::endl;
-    return result;
+  std::string stamp;
+  if (known && (it->second.flags & sb::logger::wire::kHasTimestamp) != 0 && arguments.size() >= sizeof(uint32_t)) {
+    uint32_t ms = 0;
+    std::memcpy(&ms, arguments.data(), sizeof(ms));
+    ms = sb::logger::wire::little_endian(ms);
+    stamp = std::format("[{:>6}.{:03}] ", ms / 1000, ms % 1000);
+    arguments.remove_prefix(sizeof(ms));
   }
 
-  struct stat st {};
-  if (fstat(fd, &st) < 0) {
-    close(fd);
-    return result;
-  }
+  const std::string decoded = sb::logger::tools::decode_payload(arguments, dictionary.strings);
+  const auto name = dictionary.files.find(header.file_hash);
+  const std::string file = name != dictionary.files.end() ? name->second : std::format("#{:08x}", header.file_hash);
 
-  void* map_addr = mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
-  if (map_addr == MAP_FAILED) {
-    close(fd);
-    return result;
-  }
-
-  auto* ehdr = reinterpret_cast<const Elf64_Ehdr*>(map_addr);
-  if (memcmp(ehdr->e_ident, ELFMAG, SELFMAG) != 0 || ehdr->e_ident[EI_CLASS] != ELFCLASS64) {
-    std::cerr << "[decoder] Error: Invalid 64-bit ELF binary." << std::endl;
-    munmap(map_addr, st.st_size);
-    close(fd);
-    return result;
-  }
-
-  auto* shdr = reinterpret_cast<const Elf64_Shdr*>(static_cast<const char*>(map_addr) + ehdr->e_shoff);
-  const char* shstrtab = static_cast<const char*>(map_addr) + shdr[ehdr->e_shstrndx].sh_offset;
-
-  const Elf64_Shdr* target_sec = nullptr;
-  const Elf64_Shdr* str_sec = nullptr;
-  for (size_t i = 0; i < ehdr->e_shnum; ++i) {
-    const char* sec_name = shstrtab + shdr[i].sh_name;
-    if (strcmp(sec_name, "sb_defmt") == 0) {
-      target_sec = &shdr[i];
-    } else if (strcmp(sec_name, "sb_defmt_str") == 0) {
-      str_sec = &shdr[i];
-    }
-  }
-
-  if (!target_sec) {
-    std::cerr << "[decoder] Warning: sb_defmt section not found in " << elf_path << std::endl;
+  if (known) {
+    std::cout << prefix << stamp << "[" << it->second.domain << "] [" << it->second.level << "] " << file << ":"
+              << header.line << " -> " << decoded << std::endl;
   } else {
-    const auto* entries = reinterpret_cast<const sb::logger::config::MetadataEntry*>(
-        static_cast<const char*>(map_addr) + target_sec->sh_offset);
-    const size_t count = target_sec->sh_size / sizeof(sb::logger::config::MetadataEntry);
-
-    for (size_t i = 0; i < count; ++i) {
-      Metadata meta;
-      meta.domain = std::string(entries[i].domain);
-      meta.level = std::string(entries[i].level);
-      meta.file = std::string(entries[i].file);
-      meta.line = entries[i].line;
-
-      result.metadata[i] = meta;
-    }
+    std::cout << prefix << "[UNKNOWN_ID: 0x" << std::hex << header.log_id << std::dec << "] " << file << ":" << header.line
+              << " -> " << decoded << std::endl;
   }
+}
 
-  if (str_sec && str_sec->sh_offset + str_sec->sh_size <= static_cast<size_t>(st.st_size)) {
-    result.str_table.assign(static_cast<const char*>(map_addr) + str_sec->sh_offset, str_sec->sh_size);
+constexpr std::string_view kUsage =
+    "Usage: decoder (--elf <program> | --dict <dictionary>) [--src <source_dir>]... [--log <binary_log_file>]\n"
+    "       decoder --elf <program> [--src <source_dir>]... --write-dict <dictionary>";
+
+auto load_dictionary(const std::string& elf_path, const std::string& dict_path) -> std::optional<Dictionary> {
+  const std::string& path = elf_path.empty() ? dict_path : elf_path;
+  const auto contents = sb::logger::tools::read_file(path);
+  if (!contents) {
+    std::cerr << "[decoder] Error: cannot open " << path << std::endl;
+    return std::nullopt;
   }
-
-  munmap(map_addr, st.st_size);
-  close(fd);
-  return result;
+  std::string error;
+  auto dictionary = elf_path.empty() ? sb::logger::tools::read_dictionary(*contents, error)
+                                     : sb::logger::tools::read_elf(*contents, error);
+  if (!dictionary) {
+    std::cerr << "[decoder] Error: " << path << ": " << error << std::endl;
+  }
+  return dictionary;
 }
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
   std::string elf_path;
+  std::string dict_path;
+  std::string write_path;
   std::string log_path;
+  std::vector<std::string> source_dirs;
 
   for (int i = 1; i < argc; ++i) {
-    std::string_view arg(argv[i]);
+    const std::string_view arg(argv[i]);
     if (arg == "--elf" && i + 1 < argc) {
       elf_path = argv[++i];
+    } else if (arg == "--dict" && i + 1 < argc) {
+      dict_path = argv[++i];
+    } else if (arg == "--write-dict" && i + 1 < argc) {
+      write_path = argv[++i];
     } else if (arg == "--log" && i + 1 < argc) {
       log_path = argv[++i];
+    } else if (arg == "--src" && i + 1 < argc) {
+      source_dirs.emplace_back(argv[++i]);
+    } else {
+      std::cerr << "[decoder] Error: unknown or incomplete argument: " << arg << "\n" << kUsage << std::endl;
+      return 1;
     }
   }
 
-  if (elf_path.empty()) {
-    std::cerr << "Usage: decoder --elf <binary_elf> [--log <binary_log_file>]" << std::endl;
+  if (elf_path.empty() == dict_path.empty() || (!write_path.empty() && elf_path.empty())) {
+    std::cerr << kUsage << std::endl;
     return 1;
   }
 
-  auto elf_symbols = parse_elf(elf_path);
+  auto dictionary = load_dictionary(elf_path, dict_path);
+  if (!dictionary) {
+    return 1;
+  }
+  for (const auto& folder : source_dirs) {
+    if (!sb::logger::tools::add_sources(*dictionary, folder)) {
+      std::cerr << "[decoder] Error: cannot read sources in " << folder << std::endl;
+      return 1;
+    }
+  }
+
+  if (!write_path.empty()) {
+    std::ofstream out(write_path, std::ios::binary | std::ios::trunc);
+    const std::string bytes = sb::logger::tools::write_dictionary(*dictionary);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    if (!out.flush()) {
+      std::cerr << "[decoder] Error: cannot write " << write_path << std::endl;
+      return 1;
+    }
+    return 0;
+  }
 
   std::istream* input = &std::cin;
   std::ifstream log_file;
@@ -134,32 +136,58 @@ int main(int argc, char* argv[]) {
 
   std::cout << "--- [decoder] Streaming Decoded Logs ---" << std::endl;
 
-  while (input->good() && !input->eof()) {
-    sb::logger::config::PacketHeader header{};
-    input->read(reinterpret_cast<char*>(&header), sizeof(header));
-    if (input->gcount() < static_cast<std::streamsize>(sizeof(header))) {
-      break;
+  // Whether the sender's build matches the ELF file, as far as the stream has said.
+  enum class Sender { Unknown, Matches, Differs, Unnamed };
+  Sender sender = Sender::Unknown;
+  size_t damaged = 0;
+
+  std::string encoded;
+  while (std::getline(*input, encoded, '\0')) {
+    if (encoded.empty()) {
+      continue;
+    }
+    const auto frame = sb::logger::tools::decode_frame(encoded);
+    if (!frame) {
+      ++damaged;
+      std::cout << "--- damaged frame skipped ---" << std::endl;
+      continue;
     }
 
-    std::vector<char> payload(header.payload_len);
-    if (header.payload_len > 0) {
-      input->read(payload.data(), header.payload_len);
+    if (frame->type == sb::logger::wire::FrameType::Start) {
+      if (frame->data.empty()) {
+        continue;
+      }
+      if (static_cast<uint8_t>(frame->data[0]) != sb::logger::wire::kProtocolVersion) {
+        std::cerr << "[decoder] Error: the sender speaks protocol " << int{static_cast<uint8_t>(frame->data[0])}
+                  << ", this decoder " << int{sb::logger::wire::kProtocolVersion} << std::endl;
+        return 1;
+      }
+      const std::string_view id = std::string_view{frame->data}.substr(1);
+      const size_t compared = std::min(dictionary->build_id.size(), sb::logger::framing::kMaxBuildId);
+      const Sender now = id.empty() || compared == 0         ? Sender::Unnamed
+                         : id == std::string_view{dictionary->build_id}.substr(0, compared) ? Sender::Matches
+                                                                          : Sender::Differs;
+      if (now != sender) {
+        sender = now;
+        std::cout << (now == Sender::Matches   ? "--- build ID matches " + (elf_path.empty() ? dict_path : elf_path) + " ---"
+                      : now == Sender::Differs ? "--- build ID mismatch: records are skipped until it matches ---"
+                                               : "--- no build ID to compare ---")
+                  << std::endl;
+      }
+      continue;
     }
 
-    const std::string decoded = sb::logger::config::detail::decode_payload(
-        std::string_view(payload.data(), payload.size()), elf_symbols.str_table);
-
-    uintptr_t log_id = header.log_id;
-    auto it = elf_symbols.metadata.find(log_id);
-
-    if (it != elf_symbols.metadata.end()) {
-      const auto& meta = it->second;
-      std::cout << "[" << meta.domain << "] [" << meta.level << "] "
-                << meta.file << ":" << meta.line << " -> " << decoded << std::endl;
-    } else {
-      std::cout << "[UNKNOWN_ID: 0x" << std::hex << log_id << std::dec << "] " << decoded << std::endl;
+    if (sender == Sender::Differs || frame->data.size() < sizeof(sb::logger::wire::PacketHeader)) {
+      continue;
     }
+    sb::logger::wire::PacketHeader header{};
+    std::memcpy(&header, frame->data.data(), sizeof(header));
+    print_record(header, std::string_view{frame->data}.substr(sizeof(header)), *dictionary,
+                 sender == Sender::Matches ? "" : "[unverified] ");
   }
 
+  if (damaged > 0) {
+    std::cerr << "[decoder] " << damaged << " damaged frame(s) skipped" << std::endl;
+  }
   return 0;
 }

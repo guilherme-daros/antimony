@@ -10,6 +10,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(Threads REQUIRED)
 
 set(ANTIMONY_IS_TOP_LEVEL ${PROJECT_IS_TOP_LEVEL})
+# The decoder compares build IDs, which not every toolchain adds by default.
+if(PROJECT_IS_TOP_LEVEL)
+  add_link_options(-Wl,--build-id)
+endif()
 option(ANTIMONY_BUILD_TOOLS "Build Antimony CLI tools (decoder)" ${ANTIMONY_IS_TOP_LEVEL})
 option(ANTIMONY_BUILD_EXAMPLES "Build Antimony examples" ${ANTIMONY_IS_TOP_LEVEL})
 option(ANTIMONY_BUILD_TESTS "Build Antimony unit tests" ${ANTIMONY_IS_TOP_LEVEL})
@@ -83,6 +87,7 @@ if(ANTIMONY_BUILD_TOOLS)
   add_executable(decoder libs/logger/tools/decoder.cpp)
   target_link_libraries(decoder PRIVATE sb::logger)
 endif()
+include(cmake/SbLoggerDictionary.cmake)
 
 # --- Examples ---
 if(ANTIMONY_BUILD_EXAMPLES)

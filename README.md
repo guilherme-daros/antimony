@@ -2,7 +2,7 @@
 
 A lightweight, pure-`inline` C++23 header-only utility library collection designed for embedded Linux and systems programming.
 
-**Requirements**: C++23 compiler (**GCC >= 14** or **Clang >= 19**) with `libstdc++ >= 14` (required for `std::expected` and template ELF section placement in `sb::logger::config::Defer`).
+**Requirements**: C++23 compiler (**GCC >= 14** or **Clang >= 19**) with `libstdc++ >= 14` (required for `std::expected` and the ELF section placement behind binary logging).
 
 ## Libraries
 
@@ -11,7 +11,7 @@ A lightweight, pure-`inline` C++23 header-only utility library collection design
 | `sb::types` | `sb_types.hpp` | `StringLiteral`, `EnumStr`, `Typename`, `Result`, `Exception`, `Singleton`, `ThreadPool` |
 | `sb::meta` | `sb_meta.hpp` | `TypeFinder`, `any_of`, `Mapping`, `match`, `if_get`, `TypeBridge`, `SparseBridge` |
 | `sb::container` | `sb_container.hpp` | `Bound`, `RingBuffer` (MPMC), `SlotMap`, `FibonacciHeap`, `ConcurrentHeap` |
-| `sb::logger` | `sb_logger.hpp` | Compile-time configured logger (`Console`/`File`, `Buffer`, `Async`, `Defer` + `""_d`, `Disable`) |
+| `sb::logger` | `sb_logger.hpp` | `Logger`, `Sink` (`Console`/`File`/`Serial`, `Text`/`Binary` + `""_d`, `Direct`/`Buffered`/`Async`), `NullSink` |
 | `sb::event` | `sb_event.hpp` | `Listen`, `Listener`, `Notifier`, POSIX `SignalManager` |
 | Everything | `antimony.hpp` | All five libraries in a single self-contained header |
 
@@ -28,10 +28,76 @@ Download `antimony-<version>.zip` from GitHub Releases and include any header wi
 // #include "antimony.hpp"
 ```
 
-For deferred binary logging (`sb::logger::config::Defer` + `"..."_d`), pipe output through `decoder`:
-```bash
-./my_app_stripped | ./decoder --elf ./my_app
+A logger names who is logging; a sink says where and how. Loggers that share a sink share its buffer or queue:
+```cpp
+using Output = sb::logger::Sink<sb::logger::File<"app.log">, sb::logger::Async<1024>>;
+using Motor = sb::logger::Logger<"Motor", Output>;
+using Power = sb::logger::Logger<"Power", Output, sb::logger::Level::Warning>;  // Info and Debug compiled out
+using Main = sb::logger::Logger<"Main">;                                        // text on the console
+
+Motor::Info() << "rpm " << 1500;
 ```
+Use `sb::logger::NullSink` to switch a destination off without touching the call sites.
+
+Nothing allocates: a record is built in `MaxRecord<N>` bytes (512 by default) and cut with `...` if it does not fit.
+`Async<bytes>` queues records. Without an operating system, give the sink your own platform and transport, and call
+`poll()` from the main loop:
+```cpp
+struct Board {                 // your critical section and clock
+  struct Lock { void lock(); void unlock(); };   // must nest safely if you log from interrupts
+  static constexpr bool has_threads = false;
+  static std::uint32_t context_id();
+  static std::uint64_t now_ms();
+  static std::uint64_t uptime_ms();
+};
+struct Uart {
+  static void write(std::string_view bytes);
+  static void flush();
+};
+using Link = sb::logger::Sink<Board, Uart, sb::logger::Async<4096>>;
+Link::poll();
+```
+Interrupts stay enabled while the transport is sending. So with `Direct` or `Buffered`, a record logged from an interrupt that lands in the middle of a send is dropped and counted by `dropped()`. If you log from interrupts, use `Async`, which queues the record.
+
+[`libs/logger/examples/BareMetal`](libs/logger/examples/BareMetal) is a complete firmware for a BBC micro:bit v1 (nRF51822, Cortex-M0), run in QEMU by `scripts/baremetal_example.sh`. To use binary logs in your own firmware:
+- in your linker script, name the region for constants and include [`libs/logger/platform/sb_logger.ld`](libs/logger/platform/sb_logger.ld) inside `SECTIONS`, so that log text stays in the ELF file and out of flash;
+- link with `-Wl,--build-id`, and return `sb::logger::platform::linker_build_id()` from your platform's `build_id()`.
+
+Flash used by the example, built with `-Os` and newlib-nano (RAM is 1 KB, almost all of it the queue):
+
+| Logging | Flash |
+| --- | --- |
+| Binary | 3.1 KB |
+| Text, no floating point | 6.2 KB |
+| Text, with floating point | 124 KB |
+
+The last is the standard library's floating point formatting. On a small device, log floats in binary.
+
+For binary logging (`sb::logger::Sink<sb::logger::Binary<>>` + `"..."_d`), the device sends ids and raw arguments, and `decoder` turns them back into text:
+```bash
+./my_app_stripped | ./decoder --elf ./my_app --src ./src
+```
+The call site travels as a hash of the file name and a line number, so no path is in the binary. `--src` (repeatable) gives the decoder the names behind the hashes; without it they show as `#1a2b3c4d:42`.
+
+Instead of keeping the program and its sources, keep a dictionary file for each build:
+```bash
+./decoder --elf ./my_app --src ./src --write-dict my_app.sbdict
+./decoder --dict my_app.sbdict --log device.bin
+```
+In CMake, `sb_logger_add_dictionary(my_app SOURCES src)` (from `cmake/SbLoggerDictionary.cmake`) writes it after every link. 32- and 64-bit little-endian ELF files are read.
+
+`Binary<sb::logger::Stamp::Uptime>` adds a timestamp.
+
+A binary stream is COBS-framed with a CRC-16, so a reader can join at any point, for example on a serial port. The sender names its build before the first record and every 5 seconds of logging after that (`Binary<Stamp, ResendMs>`); the decoder refuses records from another build, and marks those it cannot yet check as `[unverified]`. Link with `-Wl,--build-id`. To send over your own port:
+```cpp
+struct Uart { static void write(std::span<const std::byte> bytes); };
+using Link = sb::logger::Sink<sb::logger::Serial<Uart>, sb::logger::Binary<>>;
+```
+```bash
+stty -F /dev/ttyUSB0 115200 raw
+./decoder --elf ./my_app --src ./src --log /dev/ttyUSB0
+```
+
 (Both a prebuilt Linux `x86_64` `decoder` binary and standalone `decoder.cpp` source are included in the release zip.)
 
 Listeners should call `Listen::StopListening()` in their destructor (after `Listen::Wait()` if queued notifications must still be delivered). It waits for callbacks running on other threads, which `~Listen` alone cannot do before your members are destroyed:
