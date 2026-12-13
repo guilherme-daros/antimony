@@ -6,8 +6,6 @@
 #include <cstring>
 #include <string_view>
 
-#include "logger/platform/Concept.hpp"
-
 namespace sb::logger::delivery {
 
 template <typename Link, std::size_t Size, std::size_t MaxRecord>
@@ -17,23 +15,27 @@ class Buffered {
     if constexpr (Link::Platform::has_threads) {
       flush_at_exit();
     }
-    const platform::Guard guard{Link::lock};
-    Link::frame(record, [](std::string_view bytes) {
-      std::memcpy(buffer_ + used_, bytes.data(), bytes.size());  // fits: used_ < Size on entry
-      used_ += bytes.size();
+    const bool taken = Link::with_transport([record] {
+      Link::frame(record, [](std::string_view bytes) {
+        std::memcpy(buffer_ + used_, bytes.data(), bytes.size());  // fits: used_ < Size on entry
+        used_ += bytes.size();
+      });
+      if (used_ >= Size) {
+        write_buffer();
+      }
     });
-    if (used_ >= Size) {
-      write_buffer();
+    if (!taken) {
+      Link::count_refused();
     }
   }
 
+  // Does nothing when called in the middle of a send: that send is already under way.
   static void flush() {
-    const platform::Guard guard{Link::lock};
-    write_buffer();
+    Link::with_transport([] { write_buffer(); });
   }
 
   static auto poll() -> std::size_t { return 0; }
-  static auto dropped() -> std::size_t { return 0; }
+  static auto dropped() -> std::size_t { return Link::refused(); }
 
  private:
   static void write_buffer() {

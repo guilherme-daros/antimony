@@ -57,6 +57,7 @@ struct Uart {
 using Link = sb::logger::Sink<Board, Uart, sb::logger::Async<4096>>;
 Link::poll();
 ```
+Interrupts stay enabled while the transport is sending. So with `Direct` or `Buffered`, a record logged from an interrupt that lands in the middle of a send is dropped and counted by `dropped()`. If you log from interrupts, use `Async`, which queues the record.
 
 [`libs/logger/examples/BareMetal`](libs/logger/examples/BareMetal) is a complete firmware for a BBC micro:bit v1 (nRF51822, Cortex-M0), run in QEMU by `scripts/baremetal_example.sh`. To use binary logs in your own firmware:
 - in your linker script, name the region for constants and include [`libs/logger/platform/sb_logger.ld`](libs/logger/platform/sb_logger.ld) inside `SECTIONS`, so that log text stays in the ELF file and out of flash;
@@ -66,8 +67,8 @@ Flash used by the example, built with `-Os` and newlib-nano (RAM is 1 KB, almost
 
 | Logging | Flash |
 | --- | --- |
-| Binary | 3.0 KB |
-| Text, no floating point | 6.1 KB |
+| Binary | 3.1 KB |
+| Text, no floating point | 6.2 KB |
 | Text, with floating point | 124 KB |
 
 The last is the standard library's floating point formatting. On a small device, log floats in binary.

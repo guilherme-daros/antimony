@@ -7,7 +7,8 @@
 
 namespace sb::logger::platform {
 
-// Lock guards buffers, queues and transports: a mutex, or masking interrupts. has_threads says whether the platform
+// Lock guards buffers, queues and transports: a mutex, or masking interrupts. Without threads it is only held briefly,
+// never while sending, and a record logged from an interrupt during a send is dropped unless the sink is Async. has_threads says whether the platform
 // also provides Worker, yield() and exit-time destructors, as Posix does. Without threads, call Sink::poll().
 // A platform may provide `using TextStream = ...;`, constructible from a RecordBuffer& with a put(value) member, to
 // format with an iostream of its own.

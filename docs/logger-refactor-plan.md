@@ -259,10 +259,13 @@ refuses another build and marks records `[unverified]` until the IDs are known t
 `decoder --dict` decodes with it, and `sb_logger_add_dictionary()` does the first in CMake. `--elf` decoding is kept.
 
 **Phase 7 is done.** `libs/logger/platform/sb_logger.ld` keeps metadata out of flash, `examples/BareMetal` runs on an
-emulated BBC micro:bit (Cortex-M0, QEMU `microbit`) and its UART stream decodes with a dictionary, and CI runs it. Flash: 3.0 KB
-binary, 6.1 KB text without floating point, 124 KB text with it (`std::to_chars`). Not tried on real hardware.
+emulated BBC micro:bit (Cortex-M0, QEMU `microbit`) and its UART stream decodes with a dictionary, and CI runs it. Flash: 3.1 KB
+binary, 6.2 KB text without floating point, 124 KB text with it (`std::to_chars`). Not tried on real hardware.
 - Binary logging needs GCC 14 or newer, or Clang. GCC 13 ignores section attributes on statics in templates, so it
   is now a compile error there (before, log text was silently flashed).
+
+**After phase 7:** without threads, no delivery sends while holding the platform lock, which may mask interrupts. A
+record logged from an interrupt during a `Direct` or `Buffered` send is dropped and counted.
 
 ## 8. Assumptions
 
