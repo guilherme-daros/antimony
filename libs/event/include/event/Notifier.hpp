@@ -6,8 +6,8 @@
 namespace sb::event {
 
 template <typename ListenerType, typename EventType>
-auto AddListener(ListenerType* listener) -> void {
-  Listener<EventType>::Add(reinterpret_cast<std::uintptr_t>(listener), static_cast<EventType*>(listener));
+auto AddListener(ListenerType* listener) -> std::shared_ptr<Subscription<EventType>> {
+  return Listener<EventType>::Add(reinterpret_cast<std::uintptr_t>(listener), static_cast<EventType*>(listener));
 }
 
 template <typename ListenerType, typename EventType>

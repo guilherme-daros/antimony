@@ -1,6 +1,7 @@
 #ifndef SB_EVENT_LISTENER_HPP
 #define SB_EVENT_LISTENER_HPP
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -11,7 +12,9 @@
 #include <vector>
 
 #include "Subscription.hpp"
+#include "logger/Level.hpp"
 #include "logger/Logger.hpp"
+#include "logger/Sink.hpp"
 #include "types/ThreadPool.hpp"
 #include "types/Typename.hpp"
 
@@ -24,12 +27,12 @@ class Listener {
   static constexpr auto kName = sb::types::Typename<T>::get();
 
   using List = std::unordered_map<std::uintptr_t, std::shared_ptr<Subscription<T>>>;
-  using EventLogger = sb::logger::Logger<kName>;
+  using EventLogger = sb::logger::Logger<kName, sb::logger::ConsoleSink, sb::logger::Level::Warning>;
 
  public:
-  static auto Add(std::uintptr_t key, T* target) -> void {
+  static auto Add(std::uintptr_t key, T* target) -> std::shared_ptr<Subscription<T>> {
     std::lock_guard<std::mutex> lock(mtx_);
-    notify_list_.try_emplace(key, std::make_shared<Subscription<T>>(target));
+    return notify_list_.try_emplace(key, std::make_shared<Subscription<T>>(target)).first->second;
   }
 
   static auto Remove(std::uintptr_t key) -> void {
@@ -53,13 +56,15 @@ class Listener {
     sb::types::ThreadPool::SetConfig(2);
     auto& tp = sb::types::ThreadPool::Instance();
 
-    EventLogger::logging_level = logger::Level::Debug;
-
     EventLogger::Debug() << "Notifying";
-    // Drop finished calls, so that the list does not grow when Wait() is never called.
-    std::erase_if(futures_, [](const std::future<void>& f) {
-      return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-    });
+    // Drop finished calls, so that the list does not grow when Wait() is never called. Scanning only when the list
+    // has doubled keeps the cost of a call constant while a backlog builds up.
+    if (futures_.size() >= prune_at_) {
+      std::erase_if(futures_, [](const std::future<void>& f) {
+        return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+      });
+      prune_at_ = std::max<std::size_t>(kMinPrune, futures_.size() * 2);
+    }
     for (auto const& [id, subscription] : notify_list_) {
       futures_.push_back(tp.enqueue([subscription, args...]() {
         try {
@@ -117,6 +122,8 @@ class Listener {
   static auto notify_list() -> List& { return notify_list_; }
 
  private:
+  static constexpr std::size_t kMinPrune = 64;
+  static inline std::size_t prune_at_ = kMinPrune;
   static List notify_list_;
   static std::vector<std::future<void>> futures_;
   static std::mutex mtx_;

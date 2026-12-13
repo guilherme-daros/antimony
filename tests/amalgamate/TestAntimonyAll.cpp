@@ -14,10 +14,8 @@ struct AllEvent {
   void operator()(int n) { onAllEvent(n); }
 };
 
-class AllReceiver final : public sb::event::Listen<AllEvent> {
+class AllReceiver : public sb::event::Listen<AllEvent> {
  public:
-  AllReceiver() : Listen(this) {}
-  ~AllReceiver() { Listen::Wait(); }
   void onAllEvent(int n) override { seen.store(n, std::memory_order_relaxed); }
   std::atomic<int> seen{0};
 };
@@ -53,7 +51,7 @@ TEST(AmalgAntimonyAll, ExercisesAllFiveLibraries) {
   EXPECT_EQ(record.size(), 10U);  // tag + string id, tag + int32
 
   // sb::event
-  AllReceiver recv;
+  sb::event::Listening<AllReceiver> recv;
   sb::event::NotifySync<AllEvent>(55);
   EXPECT_EQ(recv.seen.load(), 55);
 }

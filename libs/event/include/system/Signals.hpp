@@ -116,7 +116,6 @@ class Signal {
     SIGABRT = 6,
     SIGBUS = 7,
     SIGFPE = 8,
-    SIGKILL = 9,
     SIGUSR1 = 10,
     SIGSEGV = 11,
     SIGUSR2 = 12,
@@ -126,7 +125,6 @@ class Signal {
     SIGSTKFLT = 16,
     SIGCHLD = 17,
     SIGCONT = 18,
-    SIGSTOP = 19,
     SIGTSTP = 20,
     SIGTTIN = 21,
     SIGTTOU = 22,
@@ -197,13 +195,6 @@ class Signal {
     void operator()() { onSIGFPE(); }
   };
 
-  struct SIGKILL {
-    constexpr static auto I = Enum::SIGKILL;
-    virtual ~SIGKILL() = default;
-    virtual auto onSIGKILL() -> void = 0;
-    void operator()() { onSIGKILL(); }
-  };
-
   struct SIGUSR1 {
     constexpr static auto I = Enum::SIGUSR1;
     virtual ~SIGUSR1() = default;
@@ -265,13 +256,6 @@ class Signal {
     virtual ~SIGCONT() = default;
     virtual auto onSIGCONT() -> void = 0;
     void operator()() { onSIGCONT(); }
-  };
-
-  struct SIGSTOP {
-    constexpr static auto I = Enum::SIGSTOP;
-    virtual ~SIGSTOP() = default;
-    virtual auto onSIGSTOP() -> void = 0;
-    void operator()() { onSIGSTOP(); }
   };
 
   struct SIGTSTP {
@@ -385,9 +369,6 @@ inline auto Notify(Signal::Enum s) -> void {
     case Signal::Enum::SIGFPE:
       sb::event::Listener<Signal::SIGFPE>::Notify();
       break;
-    case Signal::Enum::SIGKILL:
-      sb::event::Listener<Signal::SIGKILL>::Notify();
-      break;
     case Signal::Enum::SIGUSR1:
       sb::event::Listener<Signal::SIGUSR1>::Notify();
       break;
@@ -414,9 +395,6 @@ inline auto Notify(Signal::Enum s) -> void {
       break;
     case Signal::Enum::SIGCONT:
       sb::event::Listener<Signal::SIGCONT>::Notify();
-      break;
-    case Signal::Enum::SIGSTOP:
-      sb::event::Listener<Signal::SIGSTOP>::Notify();
       break;
     case Signal::Enum::SIGTSTP:
       sb::event::Listener<Signal::SIGTSTP>::Notify();

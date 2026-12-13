@@ -10,6 +10,8 @@
 
 using namespace std::chrono_literals;
 
+using MainLogger = sb::logger::Logger<"Main">;
+
 class ExceptionA : public sb::types::Exception<ExceptionA> {
  public:
   ExceptionA(const std::string& msg) : message_(base_ + msg) {}
@@ -27,14 +29,7 @@ class EventA {
   auto operator()(bool done) -> void { OnA(done); }
 };
 
-class ObjectA final : public sb::event::Listen<EventA> {
- public:
-  ObjectA() : Listen(this) {}
-  ~ObjectA() {
-    Listen::Wait();
-    Listen::StopListening();
-  }
-
+class ObjectA : public sb::event::Listen<EventA> {
  private:
   using LogA = sb::logger::Logger<"LogA">;
 
@@ -52,13 +47,14 @@ class ObjectA final : public sb::event::Listen<EventA> {
 };
 
 auto main() -> int {
-  auto a = ObjectA();
+  sb::event::Listening<ObjectA> a;
 
   for (auto i = 0; i < 10; i++) {
     sb::event::Notify<EventA>(true);
     std::this_thread::sleep_for(1ms);
   }
 
-  std::cout << "Main Thread Stopping";
+  a.Wait();  // deliver what is still queued
+  MainLogger::Info() << "Main Thread Stopping";
   return 0;
 }

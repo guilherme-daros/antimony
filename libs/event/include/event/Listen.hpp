@@ -1,34 +1,90 @@
 #ifndef SB_EVENT_LISTEN_HPP
 #define SB_EVENT_LISTEN_HPP
 
-#include <functional>
+#include <cstdint>
+#include <memory>
+#include <tuple>
 #include <utility>
 #include "Notifier.hpp"
 
 namespace sb::event {
+template <typename T>
+class Listening;
+
+// Base class of a listener for the events in Ts. Create listeners as Listening<Derived>.
 template <typename... Ts>
 class Listen : public Ts... {
+ public:
+  // A listener is registered by address, so it cannot be copied or moved.
+  Listen(const Listen&) = delete;
+  Listen(Listen&&) = delete;
+  auto operator=(const Listen&) -> Listen& = delete;
+  auto operator=(Listen&&) -> Listen& = delete;
+
+  // Waits for queued notifications of the events in Ts. Destruction drops the ones still queued, so call this
+  // first if they must be delivered.
+  static auto Wait() -> void { (Listener<Ts>::Wait(), ...); }
+
  protected:
+  Listen() = default;
+  ~Listen() = default;
+
+  // Unsubscribes early: drops queued notifications and waits for running ones. Destruction does this anyway.
+  auto StopListening() -> void { (Listener<Ts>::Remove(key_), ...); }
+
+ private:
+  template <typename T>
+  friend class Listening;
+
+  // Only Listening<T> implements this, so a listener that would never be registered does not compile.
+  virtual auto MustBeWrappedInListening() -> void = 0;
+
   template <typename Derived>
-  explicit Listen(Derived* derived) {
-    (AddListener<Derived, Ts>(derived), ...);
-    unregister_ = [derived] { (RemoveListener<Derived, Ts>(derived), ...); };
+  auto StartListening(Derived* derived) -> void {
+    key_ = reinterpret_cast<std::uintptr_t>(derived);
+    ((std::get<std::shared_ptr<Subscription<Ts>>>(subscriptions_) = AddListener<Derived, Ts>(derived)), ...);
   }
 
-  ~Listen() { StopListening(); }
+  // Called before the listener is destroyed. Cancels even what StopListening() already removed, because a
+  // callback that unsubscribed itself may still be running.
+  auto Detach() -> void {
+    StopListening();
+    auto cancel = [](auto const& subscription) {
+      if (subscription) {
+        subscription->Cancel();
+      }
+    };
+    std::apply([&](auto const&... subscription) { (cancel(subscription), ...); }, subscriptions_);
+  }
 
-  // Unregisters, drops queued notifications and waits for running ones. Call it in the derived destructor:
-  // by the time ~Listen runs, the derived members are already gone.
-  auto StopListening() -> void {
-    if (auto unregister = std::exchange(unregister_, nullptr)) {
-      unregister();
+  std::uintptr_t key_ = 0;
+  std::tuple<std::shared_ptr<Subscription<Ts>>...> subscriptions_;
+};
+
+// A T that listens for as long as it is fully alive: it is registered after T's constructor has finished and
+// unregistered before T's destructor starts.
+template <typename T>
+class Listening final : public T {
+ public:
+  template <typename... Args>
+  explicit Listening(Args&&... args) : T(std::forward<Args>(args)...) {
+    try {
+      this->StartListening(static_cast<T*>(this));
+    } catch (...) {
+      this->Detach();
+      throw;
     }
   }
 
-  static auto Wait() { (Listener<Ts>::Wait(), ...); }
+  ~Listening() { this->Detach(); }
+
+  // Spelled out so that the forwarding constructor is not picked for a copy or a move.
+  Listening(Listening&) = delete;
+  Listening(const Listening&) = delete;
+  Listening(Listening&&) = delete;
 
  private:
-  std::function<void()> unregister_;
+  auto MustBeWrappedInListening() -> void override {}
 };
 }  // namespace sb::event
 
