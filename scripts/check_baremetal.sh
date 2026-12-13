@@ -12,8 +12,4 @@ for cpu in cortex-m0 cortex-m4; do
   "$CXX" -mcpu="$cpu" "${flags[@]}" tests/baremetal/EventHeaders.cpp
 done
 
-# sb::event as a whole is not portable yet: report it without failing.
-if ! echo '#include "event/Listen.hpp"' | "$CXX" -mcpu=cortex-m4 "${flags[@]}" -x c++ - 2>/dev/null; then
-  echo "report: event/Listen.hpp does not build for bare metal yet"
-fi
 echo "bare-metal build: ok"

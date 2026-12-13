@@ -5,21 +5,26 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <utility>
 
 #include "Queue.hpp"
 
 namespace sb::event::delivery {
 
-template <typename Tag, typename Platform>
+template <typename Tag, typename Platform, std::size_t Slots, std::size_t SlotSize, bool Block>
 class AsyncDelivery {
-  using Queue = delivery::Queue<Tag, Platform>;
+  using Queue = delivery::Queue<Tag, Platform, Slots, SlotSize>;
 
  public:
+  // A callback that notifies its own full bus drops and counts: the room it waits for is only made by returning.
   template <typename Task>
-  static void post(Task&& task) {
+  static void post(Task& task) {
     auto& thread = worker();
-    Queue::push(std::forward<Task>(task));
+    if (Block && worker_context_ != Platform::context_id()) {
+      Queue::push(task);
+    } else if (!Queue::try_push(task)) {
+      Queue::count_drop();
+      return;
+    }
     thread.notify();
   }
 
@@ -33,6 +38,7 @@ class AsyncDelivery {
   }
 
   static auto poll() -> std::size_t { return 0; }
+  static auto dropped() -> std::size_t { return Queue::dropped(); }
   static void start() { worker(); }
 
  private:

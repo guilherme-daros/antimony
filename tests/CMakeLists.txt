@@ -75,9 +75,12 @@ if(ANTIMONY_BUILD_TESTS)
 
   add_event_compile_fail_test(view VIEW "a view would dangle while queued")
   add_event_compile_fail_test(reference REFERENCE "for a reference parameter use")
-  add_event_compile_fail_test(unknown-option UNKNOWN_OPTION "not a delivery, platform, error handler or name")
+  add_event_compile_fail_test(unknown-option UNKNOWN_OPTION "not a delivery, platform, slot size, error handler or name")
   add_event_compile_fail_test(two-deliveries TWO_DELIVERIES "more than one delivery")
   add_event_compile_fail_test(empty-queue EMPTY_QUEUE "Slots must be at least 1")
+
+  add_event_compile_fail_test(too-big TOO_BIG "do not fit in a slot")
+  add_event_compile_fail_test(async-without-threads ASYNC_WITHOUT_THREADS "needs a platform with threads")
 
   add_executable(sb-event-tests event/TestEvent.cpp)
   target_link_libraries(sb-event-tests PRIVATE sb::event gtest_main)

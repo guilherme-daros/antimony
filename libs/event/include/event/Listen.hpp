@@ -1,12 +1,10 @@
 #ifndef SB_EVENT_LISTEN_HPP
 #define SB_EVENT_LISTEN_HPP
 
-#include <cstdint>
-#include <memory>
-#include <tuple>
+#include <array>
+#include <cstddef>
 #include <utility>
 #include "Notifier.hpp"
-#include "dispatch/Registry.hpp"
 
 namespace sb::event {
 template <typename T>
@@ -31,7 +29,8 @@ class Listen : public Ts... {
   ~Listen() = default;
 
   // Unsubscribes early: drops queued notifications and waits for running ones. Destruction does this anyway.
-  auto StopListening() -> void { (dispatch::Registry<Ts>::remove(key_), ...); }
+  // Only the call that removes a registration waits, so two callbacks of one listener do not wait for each other.
+  void StopListening() { stop(std::index_sequence_for<Ts...>{}); }
 
  private:
   template <typename T>
@@ -41,27 +40,32 @@ class Listen : public Ts... {
   virtual auto MustBeWrappedInListening() -> void = 0;
 
   template <typename Derived>
-  auto StartListening(Derived* derived) -> void {
-    key_ = reinterpret_cast<std::uintptr_t>(derived);
-    ((std::get<std::shared_ptr<Subscription<Ts>>>(subscriptions_) =
-          dispatch::Registry<Ts>::add(key_, static_cast<Ts*>(derived))),
-     ...);
+  void StartListening(Derived* derived) {
+    start(derived, std::index_sequence_for<Ts...>{});
   }
 
-  // Called before the listener is destroyed. Cancels even what StopListening() already removed, because a
-  // callback that unsubscribed itself may still be running.
-  auto Detach() -> void {
-    StopListening();
-    auto cancel = [](auto const& subscription) {
-      if (subscription) {
-        subscription->Cancel();
-      }
-    };
-    std::apply([&](auto const&... subscription) { (cancel(subscription), ...); }, subscriptions_);
+  // Called before the listener is destroyed. Waits even for what StopListening() already removed, because a callback
+  // that unsubscribed itself may still be running.
+  void Detach() { detach(std::index_sequence_for<Ts...>{}); }
+
+  template <typename Derived, std::size_t... I>
+  void start(Derived* derived, std::index_sequence<I...>) {
+    (detail::RegistryOf<Ts>::add(nodes_[I], static_cast<Ts*>(derived)), ...);
   }
 
-  std::uintptr_t key_ = 0;
-  std::tuple<std::shared_ptr<Subscription<Ts>>...> subscriptions_;
+  template <std::size_t... I>
+  void stop(std::index_sequence<I...>) {
+    const std::array<bool, sizeof...(Ts)> removed{detail::RegistryOf<Ts>::unlink(nodes_[I])...};
+    ((removed[I] ? detail::RegistryOf<Ts>::await(nodes_[I]) : void()), ...);
+  }
+
+  template <std::size_t... I>
+  void detach(std::index_sequence<I...>) {
+    (detail::RegistryOf<Ts>::unlink(nodes_[I]), ...);
+    (detail::RegistryOf<Ts>::await(nodes_[I]), ...);
+  }
+
+  std::array<dispatch::Node, sizeof...(Ts)> nodes_{};
 };
 
 // A T that listens for as long as it is fully alive: it is registered after T's constructor has finished and
@@ -71,12 +75,7 @@ class Listening final : public T {
  public:
   template <typename... Args>
   explicit Listening(Args&&... args) : T(std::forward<Args>(args)...) {
-    try {
-      this->StartListening(static_cast<T*>(this));
-    } catch (...) {
-      this->Detach();
-      throw;
-    }
+    this->StartListening(static_cast<T*>(this));
   }
 
   ~Listening() { this->Detach(); }

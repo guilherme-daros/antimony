@@ -439,3 +439,111 @@ TEST(EventBusTest, NullBusDeliversNothing) {
   sb::event::NotifySync<Muted>();
   EXPECT_EQ(silent.calls, 0);
 }
+
+namespace {
+using Small = sb::event::Bus<sb::event::Name<"small">, sb::event::Async<4>>;
+using Lossy = sb::event::Bus<sb::event::Name<"lossy">, sb::event::Async<4, sb::event::Overflow::Drop>>;
+using Few = sb::event::Bus<sb::event::Name<"few">, sb::event::Queued<4>>;
+
+template <typename BusT>
+struct Load {
+  using Bus = BusT;
+  virtual void onLoad(int n) = 0;
+  void operator()(int n) { onLoad(n); }
+};
+
+std::atomic<bool> gate{false};
+
+template <typename BusT>
+class Gated : public sb::event::Listen<Load<BusT>> {
+ public:
+  void onLoad(int) override {
+    while (!gate) std::this_thread::yield();
+    ++calls;
+  }
+  std::atomic<int> calls{0};
+};
+
+class Flooder : public sb::event::Listen<Load<Small>> {
+ public:
+  void onLoad(int n) override {
+    ++calls;
+    if (n == 0) {
+      for (int i = 1; i <= 10; ++i) sb::event::Notify<Load<Small>>(i);
+    }
+  }
+  std::atomic<int> calls{0};
+};
+
+struct Removal {
+  virtual void onRemoval() = 0;
+  void operator()() { onRemoval(); }
+};
+struct Victim;
+struct Remover : sb::event::Listen<Removal> {
+  void onRemoval() override;
+};
+struct Victim : sb::event::Listen<Removal> {
+  void onRemoval() override { ++calls; }
+  int calls = 0;
+};
+std::unique_ptr<sb::event::Listening<Victim>> victim;
+void Remover::onRemoval() { victim.reset(); }
+}  // namespace
+
+TEST(EventQueueTest, QueuedDropsAndCountsWhenFull) {
+  gate = true;
+  sb::event::Listening<Gated<Few>> listener;
+  const std::size_t before = Few::dropped();
+  for (int i = 0; i < 10; ++i) sb::event::Notify<Load<Few>>(i);
+  EXPECT_EQ(Few::dropped() - before, 6U);
+  EXPECT_EQ(Few::poll(), 4U);
+  EXPECT_EQ(listener.calls.load(), 4);
+}
+
+TEST(EventQueueTest, AsyncBlocksTheSenderWhenFull) {
+  gate = false;
+  sb::event::Listening<Gated<Small>> listener;
+  std::atomic<int> sent{0};
+  std::thread sender([&] {
+    for (int i = 0; i < 20; ++i) {
+      sb::event::Notify<Load<Small>>(i);
+      ++sent;
+    }
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  EXPECT_LE(sent.load(), 5);  // one running and four queued
+  gate = true;
+  sender.join();
+  EXPECT_TRUE(Small::wait());
+  EXPECT_EQ(listener.calls.load(), 20);
+  EXPECT_EQ(Small::dropped(), 0U);
+}
+
+TEST(EventQueueTest, AsyncCanDropInstead) {
+  gate = false;
+  sb::event::Listening<Gated<Lossy>> listener;
+  for (int i = 0; i < 20; ++i) sb::event::Notify<Load<Lossy>>(i);
+  EXPECT_GE(Lossy::dropped(), 15U);
+  gate = true;
+  Lossy::wait();
+  EXPECT_EQ(listener.calls.load() + static_cast<int>(Lossy::dropped()), 20);
+}
+
+TEST(EventQueueTest, CallbackNotifyingItsOwnFullBusDoesNotDeadlock) {
+  sb::event::Listening<Flooder> flooder;
+  const std::size_t before = Small::dropped();
+  sb::event::Notify<Load<Small>>(0);
+  while (flooder.calls < 5) std::this_thread::yield();
+  Small::wait();
+  EXPECT_EQ(Small::dropped() - before, 6U);
+}
+
+TEST(EventRegistryTest, ACallbackMayDestroyTheNextListener) {
+  sb::event::Listening<Remover> remover;
+  victim = std::make_unique<sb::event::Listening<Victim>>();
+  sb::event::Listening<Victim> last;
+  sb::event::NotifySync<Removal>();
+  EXPECT_EQ(victim, nullptr);
+  EXPECT_EQ(last.calls, 1);
+}
