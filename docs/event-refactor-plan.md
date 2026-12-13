@@ -1,6 +1,6 @@
 # `sb::event` refactoring plan (draft 2)
 
-For discussion. No library code has changed for this plan.
+For discussion. Section 1 describes the code before the refactor.
 
 It follows `logger-refactor-plan.md`: one core for embedded Linux and bare metal, a platform type for everything that
 differs, shared state with one clear owner, and invalid combinations rejected at compile time.
@@ -241,7 +241,17 @@ Also touched: `scripts/amalgamate.py`, `CMakeLists.txt`, `check_baremetal.sh`, C
 
 ### Progress
 
-Nothing has started.
+**All phases are done**, as a stack of pull requests.
+
+Differences from the plan:
+- `Name<"...">` is a bus option of its own. Buses with equal options are the same type and share a thread.
+- A full `Queued` queue always drops and counts. Waiting for room could wait for the thread that has to call `poll()`.
+- `OnError<Handler>` takes `template <typename Event> static void error(std::string_view)`.
+- Signal listeners run on `sb::system::SignalBus`.
+- The `Posix` platform of `sb::event` is its own type, which borrows the logger's `Worker`.
+
+The bare-metal example runs on an emulated BBC micro:bit (Cortex-M0): 2.3 KB of flash, 212 bytes of RAM, no heap.
+Not tried on real hardware.
 
 ## 8. Assumptions
 
