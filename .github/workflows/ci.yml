@@ -71,3 +71,6 @@ jobs:
 
       - name: Run the example in QEMU and decode its logs
         run: ./scripts/baremetal_example.sh
+
+      - name: Run the event example in QEMU
+        run: ./scripts/baremetal_event_example.sh
