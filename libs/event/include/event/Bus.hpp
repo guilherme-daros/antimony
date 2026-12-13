@@ -4,6 +4,7 @@
 // Where and when callbacks run. An event says what happened; its bus is named by `using Bus = ...;` inside the event,
 // and is DefaultBus without one. A bus is built from options, each from a different category, in any order.
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 #include <type_traits>
 
@@ -13,40 +14,53 @@
 #include "delivery/Queued.hpp"
 #include "logger/Config.hpp"
 #include "platform/Concept.hpp"
-#include "platform/Posix.hpp"
 #include "types/StringLiteral.hpp"
+#if SB_LOGGER_OS
+#include "platform/Posix.hpp"
+#endif
 
 namespace sb::event {
 
-enum class Category { Delivery, Platform, Errors, Name, Unknown };
+enum class Category { Delivery, Platform, SlotSize, Errors, Name, Unknown };
+
+// What Async does when its queue is full.
+enum class Overflow { Default, Block, Drop };
+
+// The largest set of arguments a notification can queue, in bytes.
+template <std::size_t Size>
+struct MaxEvent {
+  static_assert(Size > 0, "MaxEvent<Size>: Size must be at least 1 byte");
+  static constexpr Category category = Category::SlotSize;
+  static constexpr std::size_t size = Size;
+};
 
 struct Direct {
   static constexpr Category category = Category::Delivery;
-  template <typename Tag, typename Platform>
+  template <typename Tag, typename Platform, std::size_t SlotSize>
   using Apply = delivery::DirectDelivery;
 };
 
-// Holds notifications until Bus::poll().
+// Holds up to Slots notifications until Bus::poll(). More are dropped and counted.
 template <std::size_t Slots = 16>
 struct Queued {
   static_assert(Slots > 0, "Queued<Slots>: Slots must be at least 1");
   static constexpr Category category = Category::Delivery;
-  template <typename Tag, typename Platform>
-  using Apply = delivery::QueuedDelivery<Tag, Platform>;
+  template <typename Tag, typename Platform, std::size_t SlotSize>
+  using Apply = delivery::QueuedDelivery<Tag, Platform, Slots, SlotSize>;
 };
 
-// One thread per bus runs the callbacks.
-template <std::size_t Slots = 64>
+// One thread per bus runs the callbacks. Default blocks the sender while the queue is full.
+template <std::size_t Slots = 64, Overflow Policy = Overflow::Default>
 struct Async {
   static_assert(Slots > 0, "Async<Slots>: Slots must be at least 1");
   static constexpr Category category = Category::Delivery;
-  template <typename Tag, typename Platform>
+  template <typename Tag, typename Platform, std::size_t SlotSize>
   struct Checked {
     static_assert(Platform::has_threads, "Async: needs a platform with threads; use Queued and call poll()");
-    using type = delivery::AsyncDelivery<Tag, Platform>;
+    using type = delivery::AsyncDelivery<Tag, Platform, Slots, SlotSize, Policy != Overflow::Drop>;
   };
-  template <typename Tag, typename Platform>
-  using Apply = typename Checked<Tag, Platform>::type;
+  template <typename Tag, typename Platform, std::size_t SlotSize>
+  using Apply = typename Checked<Tag, Platform, SlotSize>::type;
 };
 
 // What a listener threw. Handler has `template <typename Event> static void error(std::string_view)`.
@@ -112,9 +126,10 @@ inline constexpr std::size_t count_of = (std::size_t{0} + ... + (category_of<Opt
 template <typename... Options>
 struct Bus {
   static_assert(detail::count_of<Category::Unknown, Options...> == 0,
-                "Bus: an option is not a delivery, platform, error handler or name");
+                "Bus: an option is not a delivery, platform, slot size, error handler or name");
   static_assert(detail::count_of<Category::Delivery, Options...> <= 1, "Bus: more than one delivery");
   static_assert(detail::count_of<Category::Platform, Options...> <= 1, "Bus: more than one platform");
+  static_assert(detail::count_of<Category::SlotSize, Options...> <= 1, "Bus: more than one slot size");
   static_assert(detail::count_of<Category::Errors, Options...> <= 1, "Bus: more than one error handler");
   static_assert(detail::count_of<Category::Name, Options...> <= 1, "Bus: more than one name");
 
@@ -125,7 +140,10 @@ struct Bus {
 
   using DeliveryOption = typename detail::Select<
       Category::Delivery, std::conditional_t<Platform::has_threads, Async<>, Queued<>>, Options...>::type;
-  using Delivery = typename DeliveryOption::template Apply<Bus, Platform>;
+  static constexpr std::size_t max_event =
+      detail::Select<Category::SlotSize, MaxEvent<64>, Options...>::type::size;
+  // A slot also holds the mark that says which listeners a notification is for.
+  using Delivery = typename DeliveryOption::template Apply<Bus, Platform, max_event + alignof(std::max_align_t)>;
 
   static constexpr bool enabled = true;
 
@@ -133,12 +151,15 @@ struct Bus {
   static auto wait() -> bool { return Delivery::wait(); }
   // Runs queued notifications of a Queued bus on the caller, and returns how many.
   static auto poll() -> std::size_t { return Delivery::poll(); }
+  // Notifications lost to a full queue.
+  static auto dropped() -> std::size_t { return Delivery::dropped(); }
   // Creates the thread of an Async bus now rather than at the first notification.
   static void start() { Delivery::start(); }
 
+  // Takes over the task.
   template <typename Task>
-  static void post(Task&& task) {
-    Delivery::post(static_cast<Task&&>(task));
+  static void post(Task task) {
+    Delivery::post(task);
   }
 
   template <typename Event>
@@ -155,6 +176,7 @@ struct NullBus {
   static constexpr bool enabled = false;
   static auto wait() -> bool { return true; }
   static auto poll() -> std::size_t { return 0; }
+  static auto dropped() -> std::size_t { return 0; }
   static void start() {}
 };
 

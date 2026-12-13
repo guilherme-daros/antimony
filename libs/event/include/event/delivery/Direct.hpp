@@ -3,17 +3,17 @@
 
 // Callbacks run at once, on the context that notifies.
 #include <cstddef>
-#include <utility>
 
 namespace sb::event::delivery {
 
 struct DirectDelivery {
   template <typename Task>
-  static void post(Task&& task) {
-    std::forward<Task>(task)();
+  static void post(Task& task) {
+    task();
   }
   static auto wait() -> bool { return true; }
   static auto poll() -> std::size_t { return 0; }
+  static auto dropped() -> std::size_t { return 0; }
   static void start() {}
 };
 

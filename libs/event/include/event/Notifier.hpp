@@ -3,13 +3,14 @@
 
 #include <concepts>
 #include <cstddef>
-#include <exception>
-#include <memory>
+#include <cstdint>
 #include <ranges>
 #include <tuple>
 #include <type_traits>
 #include <utility>
-#include <vector>
+#ifdef __cpp_exceptions
+#include <exception>
+#endif
 
 #include "Bus.hpp"
 #include "dispatch/Registry.hpp"
@@ -18,18 +19,37 @@ namespace sb::event {
 
 namespace detail {
 
-template <typename Event, typename Subscriptions, typename... Args>
-void Dispatch(const Subscriptions& subscriptions, Args&... args) {
-  for (auto const& subscription : subscriptions) {
+template <typename Event>
+using RegistryOf = dispatch::Registry<Event, typename BusOf<Event>::Platform>;
+
+// Calls the listeners that had joined by `upto`. What one throws goes to the bus, and the others still run.
+template <typename Event, typename... Args>
+void Dispatch(std::uint64_t upto, Args&... args) {
+  RegistryOf<Event>::visit(upto, [&](Event& listener) {
+#ifdef __cpp_exceptions
     try {
-      subscription->Invoke([&](Event& listener) { listener(args...); });
+      listener(args...);
     } catch (const std::exception& e) {
       BusOf<Event>::template report<Event>(e.what());
     } catch (...) {
       BusOf<Event>::template report<Event>("Unknown exception caught");
     }
-  }
+#else
+    listener(args...);
+#endif
+  });
 }
+
+// What Notify queues.
+template <typename Event, typename Values>
+struct Notification {
+  std::uint64_t upto;
+  Values values;
+
+  void operator()() {
+    std::apply([this](auto const&... value) { Dispatch<Event>(upto, value...); }, values);
+  }
+};
 
 }  // namespace detail
 
@@ -43,26 +63,28 @@ auto Notify(Args&&... args) -> void {
                 "Notify: a view would dangle while queued; pass an owning type, or use NotifySync");
   static_assert((std::is_nothrow_move_constructible_v<std::decay_t<Args>> && ...),
                 "Notify: the arguments must not throw when moved");
-  if constexpr (BusOf<Event>::enabled) {
-    BusOf<Event>::post([subscriptions = dispatch::Registry<Event>::snapshot(),
-                        values = std::tuple<std::decay_t<Args>...>(std::forward<Args>(args)...)]() {
-      std::apply([&](auto const&... value) { detail::Dispatch<Event>(subscriptions, value...); }, values);
-    });
+  using Bus = BusOf<Event>;
+  if constexpr (Bus::enabled) {
+    using Values = std::tuple<std::decay_t<Args>...>;
+    static_assert(sizeof(Values) <= Bus::max_event,
+                  "Notify: the arguments do not fit in a slot; give the bus a larger MaxEvent<bytes>");
+    Bus::post(detail::Notification<Event, Values>{detail::RegistryOf<Event>::mark(),
+                                                  Values(std::forward<Args>(args)...)});
   }
 }
 
-// Calls the listeners here and now, with the arguments themselves.
+// Calls the listeners here and now, with the arguments themselves. Not from an interrupt.
 template <typename Event, typename... Args>
   requires std::invocable<Event&, std::remove_reference_t<Args>&...>
 auto NotifySync(Args&&... args) -> void {
   if constexpr (BusOf<Event>::enabled) {
-    detail::Dispatch<Event>(dispatch::Registry<Event>::snapshot(), args...);
+    detail::Dispatch<Event>(detail::RegistryOf<Event>::mark(), args...);
   }
 }
 
 template <typename Event>
 auto listener_count() -> std::size_t {
-  return dispatch::Registry<Event>::size();
+  return detail::RegistryOf<Event>::size();
 }
 
 }  // namespace sb::event
