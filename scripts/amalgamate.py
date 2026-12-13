@@ -63,7 +63,7 @@ TARGETS = {
         "description": "Antimony sb::event & sb::system single-header library (self-contained)",
         "roots": [
             "libs/event/include/event/Listen.hpp",
-            "libs/event/include/event/Listener.hpp",
+            "libs/event/include/event/Bus.hpp",
             "libs/event/include/event/Notifier.hpp",
             "libs/event/include/system/Signals.hpp",
             "libs/event/include/system/SignalManager.hpp",
@@ -90,7 +90,7 @@ TARGETS = {
             "libs/container/include/container/ConcurrentHeap.hpp",
             "libs/logger/include/logger/Logger.hpp",
             "libs/event/include/event/Listen.hpp",
-            "libs/event/include/event/Listener.hpp",
+            "libs/event/include/event/Bus.hpp",
             "libs/event/include/event/Notifier.hpp",
             "libs/event/include/system/Signals.hpp",
             "libs/event/include/system/SignalManager.hpp",

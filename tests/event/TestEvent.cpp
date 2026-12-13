@@ -6,6 +6,8 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <memory>
+#include <string_view>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
@@ -60,8 +62,8 @@ TEST(EventNotifierTest, SyncAsyncMultipleEventsAndRaiiUnregister) {
 
     sb::event::Notify<TestEventA>(5);
     sb::event::Notify<TestEventB>(3, 4);
-    sb::event::Listener<TestEventA>::Wait();
-    sb::event::Listener<TestEventB>::Wait();
+    sb::event::DefaultBus::wait();
+    sb::event::DefaultBus::wait();
 
     EXPECT_EQ(r1.sum_a.load(), 15);
     EXPECT_EQ(r2.sum_a.load(), 15);
@@ -70,8 +72,8 @@ TEST(EventNotifierTest, SyncAsyncMultipleEventsAndRaiiUnregister) {
   }
 
   // Both receivers destroyed -> notify list should be empty and safe to notify
-  EXPECT_TRUE(sb::event::Listener<TestEventA>::notify_list().empty());
-  EXPECT_TRUE(sb::event::Listener<TestEventB>::notify_list().empty());
+  EXPECT_EQ(sb::event::listener_count<TestEventA>(), 0U);
+  EXPECT_EQ(sb::event::listener_count<TestEventB>(), 0U);
   sb::event::NotifySync<TestEventA>(99);
 }
 
@@ -83,7 +85,7 @@ TEST(EventNotifierTest, ExceptionInOneListenerDoesNotBreakOthers) {
   EXPECT_EQ(good.sum_a.load(), 7);
 
   EXPECT_NO_THROW(sb::event::Notify<TestEventA>(8));
-  EXPECT_NO_THROW(sb::event::Listener<TestEventA>::Wait());
+  EXPECT_NO_THROW(sb::event::DefaultBus::wait());
   EXPECT_EQ(good.sum_a.load(), 15);
 }
 
@@ -100,7 +102,7 @@ TEST(EventSignalManagerTest, DeliversSigusr1AndIdempotentEnable) {
   for (int i = 0; i < 200 && receiver.count.load() == 0; ++i) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
-  sb::event::Listener<sb::system::Signal::SIGUSR1>::Wait();
+  sb::event::DefaultBus::wait();
 
   EXPECT_EQ(receiver.count.load(), 1);
 }
@@ -162,7 +164,7 @@ TEST(EventNotifierTest, DestructionWaitsForRunningAndDropsQueued) {
   }
   const int finished = slow_finished;
   EXPECT_EQ(finished, slow_started.load());
-  sb::event::Listener<SlowEvent>::Wait();
+  sb::event::DefaultBus::wait();
   EXPECT_EQ(slow_finished.load(), finished);
   EXPECT_LT(finished, 6);
 }
@@ -245,7 +247,7 @@ TEST(EventNotifierTest, DestructionWaitsForCallbackThatRemovedItself) {
     while (!linger_removed) std::this_thread::yield();
   }
   EXPECT_TRUE(linger_done.load());
-  sb::event::Listener<LingerEvent>::Wait();
+  sb::event::DefaultBus::wait();
 }
 
 namespace {
@@ -274,4 +276,166 @@ TEST(EventNotifierTest, QueuedNotificationSkipsListenersThatRegisterLater) {
   first.Wait();
   EXPECT_EQ(first.calls.load(), 1);
   EXPECT_EQ(second.calls.load(), 0);
+}
+
+namespace {
+struct Records {
+  template <typename Event>
+  static void error(std::string_view what) {
+    last = what;
+    ++count;
+  }
+  static inline std::string last;
+  static inline std::atomic<int> count{0};
+};
+
+using Ordered = sb::event::Bus<sb::event::Name<"ordered">, sb::event::OnError<Records>>;
+using Other = sb::event::Bus<sb::event::Name<"other">>;
+using Polled = sb::event::Bus<sb::event::Queued<8>>;
+using Inline = sb::event::Bus<sb::event::Direct>;
+
+struct Step {
+  using Bus = Ordered;
+  virtual void onStep(int n) = 0;
+  void operator()(int n) { onStep(n); }
+};
+struct Stuck {
+  using Bus = Other;
+  virtual void onStuck() = 0;
+  void operator()() { onStuck(); }
+};
+struct Tick {
+  using Bus = Polled;
+  virtual void onTick(int n) = 0;
+  void operator()(int n) { onTick(n); }
+};
+struct Now {
+  using Bus = Inline;
+  virtual void onNow(int& out) = 0;
+  void operator()(int& out) { onNow(out); }
+};
+struct Muted {
+  using Bus = sb::event::NullBus;
+  virtual void onMuted() = 0;
+  void operator()() { onMuted(); }
+};
+
+class Sequence : public sb::event::Listen<Step> {
+ public:
+  void onStep(int n) override {
+    if (++active != 1 || n != next++) ordered = false;
+    if (n == 500) waited_inside = Wait() ? 1 : 0;
+    if (n == 999) {
+      --active;
+      throw std::runtime_error("boom");
+    }
+    --active;
+  }
+  std::atomic<int> active{0};
+  int next = 0;
+  int waited_inside = -1;
+  bool ordered = true;
+};
+
+std::atomic<bool> unstick{false};
+class StuckListener : public sb::event::Listen<Stuck> {
+ public:
+  void onStuck() override {
+    while (!unstick) std::this_thread::yield();
+  }
+};
+
+class Ticker : public sb::event::Listen<Tick> {
+ public:
+  void onTick(int n) override { sum += n; }
+  int sum = 0;
+};
+
+class Writer : public sb::event::Listen<Now> {
+ public:
+  void onNow(int& out) override { out = 42; }
+};
+
+class Silent : public sb::event::Listen<Muted> {
+ public:
+  void onMuted() override { ++calls; }
+  int calls = 0;
+};
+
+struct Left {
+  using Bus = Ordered;
+  virtual void onLeft() = 0;
+  void operator()() { onLeft(); }
+};
+struct Right {
+  using Bus = Ordered;
+  virtual void onRight() = 0;
+  void operator()() { onRight(); }
+};
+struct OnLeft : sb::event::Listen<Left> {
+  void onLeft() override;
+};
+struct OnRight : sb::event::Listen<Right> {
+  void onRight() override;
+};
+// After the classes: Listening<T> derives from T, so T has to be complete.
+std::unique_ptr<sb::event::Listening<OnLeft>> left;
+std::unique_ptr<sb::event::Listening<OnRight>> right;
+void OnLeft::onLeft() { right.reset(); }
+void OnRight::onRight() { left.reset(); }
+}  // namespace
+
+TEST(EventBusTest, OneBusRunsCallbacksOneAtATimeAndInOrder) {
+  sb::event::Listening<Sequence> sequence;
+  for (int i = 0; i < 1000; ++i) sb::event::Notify<Step>(i);
+  EXPECT_TRUE(sequence.Wait());
+  EXPECT_TRUE(sequence.ordered);
+  EXPECT_EQ(sequence.next, 1000);
+  EXPECT_EQ(sequence.waited_inside, 0);
+  EXPECT_EQ(Records::last, "boom");
+  EXPECT_EQ(Records::count.load(), 1);
+}
+
+TEST(EventBusTest, AStuckBusDoesNotHoldUpAnother) {
+  sb::event::Listening<StuckListener> stuck;
+  sb::event::Listening<Sequence> sequence;
+  sb::event::Notify<Stuck>();
+  sb::event::Notify<Step>(0);
+  EXPECT_TRUE(Ordered::wait());
+  EXPECT_EQ(sequence.next, 1);
+  unstick = true;
+  Other::wait();
+}
+
+TEST(EventBusTest, ListenersOfOneBusCanDestroyEachOther) {
+  left = std::make_unique<sb::event::Listening<OnLeft>>();
+  right = std::make_unique<sb::event::Listening<OnRight>>();
+  sb::event::Notify<Left>();
+  sb::event::Notify<Right>();
+  EXPECT_TRUE(Ordered::wait());
+  EXPECT_EQ(right, nullptr);
+  left.reset();
+}
+
+TEST(EventBusTest, QueuedRunsOnPoll) {
+  sb::event::Listening<Ticker> ticker;
+  sb::event::Notify<Tick>(1);
+  sb::event::Notify<Tick>(2);
+  EXPECT_EQ(ticker.sum, 0);
+  EXPECT_EQ(Polled::poll(), 2U);
+  EXPECT_EQ(ticker.sum, 3);
+}
+
+TEST(EventBusTest, DirectAndSyncPassReferences) {
+  sb::event::Listening<Writer> writer;
+  int value = 0;
+  sb::event::NotifySync<Now>(value);
+  EXPECT_EQ(value, 42);
+}
+
+TEST(EventBusTest, NullBusDeliversNothing) {
+  sb::event::Listening<Silent> silent;
+  sb::event::Notify<Muted>();
+  sb::event::NotifySync<Muted>();
+  EXPECT_EQ(silent.calls, 0);
 }

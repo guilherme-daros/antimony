@@ -19,6 +19,6 @@ TEST(AmalgSingleEvent, WorksStandalone) {
   sb::event::Listening<Pong> p;
   sb::event::NotifySync<Ping>(13);
   sb::event::Notify<Ping>(29);
-  sb::event::Listener<Ping>::Wait();
+  sb::event::DefaultBus::wait();
   EXPECT_EQ(p.total.load(), 42);
 }

@@ -6,7 +6,7 @@
 #include <tuple>
 #include <utility>
 #include "Notifier.hpp"
-#include "dispatch/Subscription.hpp"
+#include "dispatch/Registry.hpp"
 
 namespace sb::event {
 template <typename T>
@@ -22,16 +22,16 @@ class Listen : public Ts... {
   auto operator=(const Listen&) -> Listen& = delete;
   auto operator=(Listen&&) -> Listen& = delete;
 
-  // Waits for queued notifications of the events in Ts. Destruction drops the ones still queued, so call this
-  // first if they must be delivered.
-  static auto Wait() -> void { (Listener<Ts>::Wait(), ...); }
+  // Waits for queued notifications on the buses of the events in Ts. Destruction drops the ones still queued, so call
+  // this first if they must be delivered. False, at once, from inside a callback of one of those buses.
+  static auto Wait() -> bool { return (BusOf<Ts>::wait() & ...); }
 
  protected:
   Listen() = default;
   ~Listen() = default;
 
   // Unsubscribes early: drops queued notifications and waits for running ones. Destruction does this anyway.
-  auto StopListening() -> void { (Listener<Ts>::Remove(key_), ...); }
+  auto StopListening() -> void { (dispatch::Registry<Ts>::remove(key_), ...); }
 
  private:
   template <typename T>
@@ -43,7 +43,9 @@ class Listen : public Ts... {
   template <typename Derived>
   auto StartListening(Derived* derived) -> void {
     key_ = reinterpret_cast<std::uintptr_t>(derived);
-    ((std::get<std::shared_ptr<Subscription<Ts>>>(subscriptions_) = AddListener<Derived, Ts>(derived)), ...);
+    ((std::get<std::shared_ptr<Subscription<Ts>>>(subscriptions_) =
+          dispatch::Registry<Ts>::add(key_, static_cast<Ts*>(derived))),
+     ...);
   }
 
   // Called before the listener is destroyed. Cancels even what StopListening() already removed, because a

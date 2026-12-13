@@ -103,7 +103,7 @@ inline constexpr int SIGPOLL = sb::system::detail::kSIGPOLL;
 inline constexpr int SIGPWR = sb::system::detail::kSIGPWR;
 inline constexpr int SIGSYS = sb::system::detail::kSIGSYS;
 
-#include "event/Listener.hpp"
+#include "event/Notifier.hpp"
 namespace sb::system {
 class Signal {
  public:
@@ -346,91 +346,91 @@ class Signal {
 inline auto Notify(Signal::Enum s) -> void {
   switch (s) {
     case Signal::Enum::SIGHUP:
-      sb::event::Listener<Signal::SIGHUP>::Notify();
+      sb::event::Notify<Signal::SIGHUP>();
       break;
     case Signal::Enum::SIGINT:
-      sb::event::Listener<Signal::SIGINT>::Notify();
+      sb::event::Notify<Signal::SIGINT>();
       break;
     case Signal::Enum::SIGQUIT:
-      sb::event::Listener<Signal::SIGQUIT>::Notify();
+      sb::event::Notify<Signal::SIGQUIT>();
       break;
     case Signal::Enum::SIGILL:
-      sb::event::Listener<Signal::SIGILL>::Notify();
+      sb::event::Notify<Signal::SIGILL>();
       break;
     case Signal::Enum::SIGTRAP:
-      sb::event::Listener<Signal::SIGTRAP>::Notify();
+      sb::event::Notify<Signal::SIGTRAP>();
       break;
     case Signal::Enum::SIGABRT:
-      sb::event::Listener<Signal::SIGABRT>::Notify();
+      sb::event::Notify<Signal::SIGABRT>();
       break;
     case Signal::Enum::SIGBUS:
-      sb::event::Listener<Signal::SIGBUS>::Notify();
+      sb::event::Notify<Signal::SIGBUS>();
       break;
     case Signal::Enum::SIGFPE:
-      sb::event::Listener<Signal::SIGFPE>::Notify();
+      sb::event::Notify<Signal::SIGFPE>();
       break;
     case Signal::Enum::SIGUSR1:
-      sb::event::Listener<Signal::SIGUSR1>::Notify();
+      sb::event::Notify<Signal::SIGUSR1>();
       break;
     case Signal::Enum::SIGSEGV:
-      sb::event::Listener<Signal::SIGSEGV>::Notify();
+      sb::event::Notify<Signal::SIGSEGV>();
       break;
     case Signal::Enum::SIGUSR2:
-      sb::event::Listener<Signal::SIGUSR2>::Notify();
+      sb::event::Notify<Signal::SIGUSR2>();
       break;
     case Signal::Enum::SIGPIPE:
-      sb::event::Listener<Signal::SIGPIPE>::Notify();
+      sb::event::Notify<Signal::SIGPIPE>();
       break;
     case Signal::Enum::SIGALRM:
-      sb::event::Listener<Signal::SIGALRM>::Notify();
+      sb::event::Notify<Signal::SIGALRM>();
       break;
     case Signal::Enum::SIGTERM:
-      sb::event::Listener<Signal::SIGTERM>::Notify();
+      sb::event::Notify<Signal::SIGTERM>();
       break;
     case Signal::Enum::SIGSTKFLT:
-      sb::event::Listener<Signal::SIGSTKFLT>::Notify();
+      sb::event::Notify<Signal::SIGSTKFLT>();
       break;
     case Signal::Enum::SIGCHLD:
-      sb::event::Listener<Signal::SIGCHLD>::Notify();
+      sb::event::Notify<Signal::SIGCHLD>();
       break;
     case Signal::Enum::SIGCONT:
-      sb::event::Listener<Signal::SIGCONT>::Notify();
+      sb::event::Notify<Signal::SIGCONT>();
       break;
     case Signal::Enum::SIGTSTP:
-      sb::event::Listener<Signal::SIGTSTP>::Notify();
+      sb::event::Notify<Signal::SIGTSTP>();
       break;
     case Signal::Enum::SIGTTIN:
-      sb::event::Listener<Signal::SIGTTIN>::Notify();
+      sb::event::Notify<Signal::SIGTTIN>();
       break;
     case Signal::Enum::SIGTTOU:
-      sb::event::Listener<Signal::SIGTTOU>::Notify();
+      sb::event::Notify<Signal::SIGTTOU>();
       break;
     case Signal::Enum::SIGURG:
-      sb::event::Listener<Signal::SIGURG>::Notify();
+      sb::event::Notify<Signal::SIGURG>();
       break;
     case Signal::Enum::SIGXCPU:
-      sb::event::Listener<Signal::SIGXCPU>::Notify();
+      sb::event::Notify<Signal::SIGXCPU>();
       break;
     case Signal::Enum::SIGXFSZ:
-      sb::event::Listener<Signal::SIGXFSZ>::Notify();
+      sb::event::Notify<Signal::SIGXFSZ>();
       break;
     case Signal::Enum::SIGVTALRM:
-      sb::event::Listener<Signal::SIGVTALRM>::Notify();
+      sb::event::Notify<Signal::SIGVTALRM>();
       break;
     case Signal::Enum::SIGPROF:
-      sb::event::Listener<Signal::SIGPROF>::Notify();
+      sb::event::Notify<Signal::SIGPROF>();
       break;
     case Signal::Enum::SIGWINCH:
-      sb::event::Listener<Signal::SIGWINCH>::Notify();
+      sb::event::Notify<Signal::SIGWINCH>();
       break;
     case Signal::Enum::SIGPOLL:
-      sb::event::Listener<Signal::SIGPOLL>::Notify();
+      sb::event::Notify<Signal::SIGPOLL>();
       break;
     case Signal::Enum::SIGPWR:
-      sb::event::Listener<Signal::SIGPWR>::Notify();
+      sb::event::Notify<Signal::SIGPWR>();
       break;
     case Signal::Enum::SIGSYS:
-      sb::event::Listener<Signal::SIGSYS>::Notify();
+      sb::event::Notify<Signal::SIGSYS>();
       break;
   }
 }
