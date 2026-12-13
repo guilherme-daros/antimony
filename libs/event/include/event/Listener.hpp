@@ -1,6 +1,7 @@
 #ifndef SB_EVENT_LISTENER_HPP
 #define SB_EVENT_LISTENER_HPP
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -56,10 +57,14 @@ class Listener {
     auto& tp = sb::types::ThreadPool::Instance();
 
     EventLogger::Debug() << "Notifying";
-    // Drop finished calls, so that the list does not grow when Wait() is never called.
-    std::erase_if(futures_, [](const std::future<void>& f) {
-      return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-    });
+    // Drop finished calls, so that the list does not grow when Wait() is never called. Scanning only when the list
+    // has doubled keeps the cost of a call constant while a backlog builds up.
+    if (futures_.size() >= prune_at_) {
+      std::erase_if(futures_, [](const std::future<void>& f) {
+        return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+      });
+      prune_at_ = std::max<std::size_t>(kMinPrune, futures_.size() * 2);
+    }
     for (auto const& [id, subscription] : notify_list_) {
       futures_.push_back(tp.enqueue([subscription, args...]() {
         try {
@@ -117,6 +122,8 @@ class Listener {
   static auto notify_list() -> List& { return notify_list_; }
 
  private:
+  static constexpr std::size_t kMinPrune = 64;
+  static inline std::size_t prune_at_ = kMinPrune;
   static List notify_list_;
   static std::vector<std::future<void>> futures_;
   static std::mutex mtx_;

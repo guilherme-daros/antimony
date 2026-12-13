@@ -247,3 +247,31 @@ TEST(EventNotifierTest, DestructionWaitsForCallbackThatRemovedItself) {
   EXPECT_TRUE(linger_done.load());
   sb::event::Listener<LingerEvent>::Wait();
 }
+
+namespace {
+struct LateEvent {
+  virtual void onLate() = 0;
+  void operator()() { onLate(); }
+};
+
+std::atomic<bool> late_release{false};
+
+class Blocker : public sb::event::Listen<LateEvent> {
+ public:
+  void onLate() override {
+    while (!late_release) std::this_thread::yield();
+    ++calls;
+  }
+  std::atomic<int> calls{0};
+};
+}  // namespace
+
+TEST(EventNotifierTest, QueuedNotificationSkipsListenersThatRegisterLater) {
+  sb::event::Listening<Blocker> first;
+  sb::event::Notify<LateEvent>();
+  sb::event::Listening<Blocker> second;
+  late_release = true;
+  first.Wait();
+  EXPECT_EQ(first.calls.load(), 1);
+  EXPECT_EQ(second.calls.load(), 0);
+}
