@@ -32,10 +32,11 @@ int main() {
 
   // Create variant from enum
   auto s = shape::Bridge::from_enum(shape::Rect);
-  std::cout << "Tag of Rect variant: " << static_cast<int>(shape::Bridge::to_enum(s)) << '\n';
+  if (!s) return 1;  // empty for a tag with no type, such as one read from the wire
+  std::cout << "Tag of Rect variant: " << static_cast<int>(shape::Bridge::to_enum(*s)) << '\n';
 
   // Visit variant
-  s >> sb::meta::match{
+  *s >> sb::meta::match{
            [](const shape::CircleData& c) { std::cout << "Circle r=" << c.radius << '\n'; },
            [](const shape::RectData& r) { std::cout << "Rect " << r.w << "x" << r.h << '\n'; },
            [](const shape::TriangleData& t) { std::cout << "Triangle b=" << t.base << " h=" << t.height << '\n'; }

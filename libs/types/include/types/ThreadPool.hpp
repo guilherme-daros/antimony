@@ -21,8 +21,10 @@ class ThreadPool : public Singleton<ThreadPool> {
   ThreadPool(const ThreadPool&) = delete;
   ThreadPool& operator=(const ThreadPool&) = delete;
 
+  // Arguments are stored by value and moved into the call, as with std::thread. Use std::ref to pass a reference.
   template <class F, class... Args>
-  auto enqueue(F&& f, Args&&... args) -> std::future<typename std::invoke_result<F, Args...>::type>;
+  auto enqueue(F&& f, Args&&... args)
+      -> std::future<std::invoke_result_t<std::decay_t<F>, std::decay_t<Args>...>>;
 
   static void SetConfig(size_t count) { thread_count_ = count; }
 
@@ -30,7 +32,9 @@ class ThreadPool : public Singleton<ThreadPool> {
   friend class Singleton<ThreadPool>;
 
   ThreadPool() : stop(false) {
-    for (size_t i = 0; i < thread_count_; ++i)
+    // hardware_concurrency() may report 0, and a pool without workers would never run anything.
+    const size_t count = thread_count_ == 0 ? 1 : thread_count_;
+    for (size_t i = 0; i < count; ++i)
       workers.emplace_back([this] {
         for (;;) {
           std::function<void()> task;
@@ -77,11 +81,14 @@ class ThreadPool : public Singleton<ThreadPool> {
 };
 
 template <class F, class... Args>
-auto ThreadPool::enqueue(F&& f, Args&&... args) -> std::future<typename std::invoke_result<F, Args...>::type> {
-  using return_type = typename std::invoke_result<F, Args...>::type;
+auto ThreadPool::enqueue(F&& f, Args&&... args)
+    -> std::future<std::invoke_result_t<std::decay_t<F>, std::decay_t<Args>...>> {
+  using return_type = std::invoke_result_t<std::decay_t<F>, std::decay_t<Args>...>;
 
-  auto task =
-      std::make_shared<std::packaged_task<return_type()>>(std::bind(std::forward<F>(f), std::forward<Args>(args)...));
+  auto task = std::make_shared<std::packaged_task<return_type()>>(
+      [fn = std::forward<F>(f), ... bound = std::forward<Args>(args)]() mutable -> return_type {
+        return std::invoke(std::move(fn), std::move(bound)...);
+      });
 
   std::future<return_type> res = task->get_future();
   {

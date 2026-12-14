@@ -4,6 +4,7 @@
 #include "Meta.hpp"
 
 #include <cstddef>
+#include <optional>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -42,11 +43,12 @@ struct SparseBridge {
     }(v, std::make_index_sequence<std::tuple_size_v<MappingsTuple>>{});
   }
 
-  static auto from_enum(EnumType tag) -> Variant {
-    Variant result;
+  // Empty if the tag is not mapped.
+  static auto from_enum(EnumType tag) -> std::optional<Variant> {
+    std::optional<Variant> result;
     [&]<std::size_t... Is>(std::index_sequence<Is...>) {
       (void)((static_cast<EnumType>(std::tuple_element_t<Is, MappingsTuple>::value) == tag
-            ? (result.template emplace<Is>(), true)
+            ? (result.emplace(std::in_place_index<Is>), true)
             : false) ||
        ...);
     }(std::make_index_sequence<std::tuple_size_v<MappingsTuple>>{});
@@ -57,7 +59,7 @@ struct SparseBridge {
 #define BridgeImpl(Mappings, Enum)                                              \
   using Bridge = SparseBridge<Mappings>;                                        \
   using Variant = Bridge::Variant;                                              \
-  inline auto from_enum(Enum tag) -> Variant { return Bridge::from_enum(tag); } \
+  inline auto from_enum(Enum tag) { return Bridge::from_enum(tag); }           \
   inline auto to_enum(const Variant& v) -> Enum { return Bridge::to_enum(v); }  \
   template <typename T>                                                         \
   inline auto make() -> Variant {                                               \

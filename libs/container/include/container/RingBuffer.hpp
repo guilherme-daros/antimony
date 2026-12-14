@@ -6,12 +6,17 @@
 #include <memory>
 #include <new>
 #include <type_traits>
+#include <utility>
 
 namespace sb::container {
 
 template <typename T, std::size_t Capacity>
 class RingBuffer {
-  static_assert(Capacity > 0 && (Capacity & (Capacity - 1)) == 0, "Capacity must be a power of 2");
+  // With one cell, a full queue cannot be told apart from an empty one.
+  static_assert(Capacity > 1 && (Capacity & (Capacity - 1)) == 0, "Capacity must be a power of 2, at least 2");
+  // A cell is claimed before an item moves in or out of it, so that move must not fail halfway.
+  static_assert(std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>,
+                "RingBuffer needs a T that moves without throwing: mark its copy or move operations noexcept");
 
  public:
   RingBuffer() {
@@ -28,6 +33,17 @@ class RingBuffer {
   RingBuffer& operator=(const RingBuffer&) = delete;
 
   bool try_push(const T& value) {
+    if constexpr (std::is_nothrow_copy_constructible_v<T>) {
+      return emplace_cell(value);
+    } else {
+      T copy(value);  // may throw, so it is made before a cell is claimed
+      return emplace_cell(std::move(copy));
+    }
+  }
+
+ private:
+  template <typename U>
+  bool emplace_cell(U&& value) {
     std::size_t pos = enqueue_pos_.load(std::memory_order_relaxed);
     for (;;) {
       Cell& cell = buffer_[pos & kMask];
@@ -35,7 +51,7 @@ class RingBuffer {
       auto diff = static_cast<std::ptrdiff_t>(seq) - static_cast<std::ptrdiff_t>(pos);
       if (diff == 0) {
         if (enqueue_pos_.compare_exchange_weak(pos, pos + 1, std::memory_order_relaxed)) {
-          std::construct_at(cell.ptr(), value);
+          std::construct_at(cell.ptr(), std::forward<U>(value));
           cell.sequence.store(pos + 1, std::memory_order_release);
           return true;
         }
@@ -47,6 +63,7 @@ class RingBuffer {
     }
   }
 
+ public:
   bool try_pop(T& result) {
     std::size_t pos = dequeue_pos_.load(std::memory_order_relaxed);
     for (;;) {

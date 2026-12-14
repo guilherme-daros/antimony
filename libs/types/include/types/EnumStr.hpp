@@ -26,11 +26,13 @@ class EnumStr {
   }
 
   static consteval auto get_sv() -> std::string_view {
-    auto full = get_full_sv();
-    if (auto sep = full.rfind("::"); sep != std::string_view::npos) {
-      return full.substr(sep + 2);
+    auto name = get_full_sv();
+    if (auto sep = name.rfind("::"); sep != std::string_view::npos) {
+      name = name.substr(sep + 2);
     }
-    return full;
+    // A value with no enumerator is spelled as a cast, like "(Color)7".
+    if (name.find(')') != std::string_view::npos) return std::string_view{};
+    return name;
   }
 
  public:

@@ -99,10 +99,10 @@ class SlotMap {
   Ref emplace(Args&&... args) {
     if (freeHead == 0) return {0, 0};
     Index index = freeHead;
+    // Constructed while the slot is still on the free list, so that a constructor that throws does not lose it.
+    std::construct_at(&pool[index].data(), std::forward<Args>(args)...);
     freeHead = pool[index].nextFree;
     if (freeHead == 0) freeTail = 0;
-
-    std::construct_at(&pool[index].data(), std::forward<Args>(args)...);
     pool[index].active = true;
     pool[index].tree.parent = 0;
     pool[index].tree.firstChild = 0;
@@ -119,8 +119,11 @@ class SlotMap {
 
     Index child = pool[h.idx].tree.firstChild;
     while (child != 0) {
+      const Index next = pool[child].tree.nextSibling;
       pool[child].tree.parent = 0;
-      child = pool[child].tree.nextSibling;
+      pool[child].tree.nextSibling = 0;
+      pool[child].tree.prevSibling = 0;
+      child = next;
     }
 
     return_to_pool(static_cast<Index>(h.idx));
