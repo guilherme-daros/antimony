@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <functional>
 #include <future>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -163,4 +165,33 @@ TEST(TypesExceptionTest, WhatReturnsMessage) {
   e.base_ += "boom";
   const std::exception& as_base = e;
   EXPECT_EQ(std::string(as_base.what()), e.base_);
+}
+
+namespace {
+template <typename F, typename... Args>
+concept Enqueueable = requires(sb::types::ThreadPool& pool, F f, Args&&... args) {
+  pool.enqueue(f, std::forward<Args>(args)...);
+};
+}  // namespace
+
+TEST(TypesThreadPoolTest, ArgumentsAreMovedInAndReferencesNeedStdRef) {
+  auto& pool = sb::types::ThreadPool::Instance();
+  auto take = [](std::unique_ptr<int> p) { return *p; };
+  EXPECT_EQ(pool.enqueue(take, std::make_unique<int>(7)).get(), 7);
+
+  auto set = [](int& out) { out = 42; };
+  static_assert(!Enqueueable<decltype(set), int&>, "a reference parameter would write to a copy");
+  int value = 0;
+  pool.enqueue(set, std::ref(value)).get();
+  EXPECT_EQ(value, 42);
+}
+
+TEST(TypesEnumStrTest, ValueWithoutAnEnumeratorIsEmpty) {
+  static_assert(sb::types::EnumStr<static_cast<Color>(7)>::get().view().empty());
+  static_assert(sb::types::EnumStr<static_cast<UnscopedColor>(1)>::get().view() == "UC_Magenta");
+}
+
+TEST(TypesTypenameTest, ArrayTypesAreNotCutShort) {
+  constexpr auto name = sb::types::Typename<int[3]>::get_sv();
+  EXPECT_NE(name.find("[3]"), std::string_view::npos) << name;
 }

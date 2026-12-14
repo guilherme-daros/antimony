@@ -13,6 +13,10 @@ if(ANTIMONY_BUILD_TESTS)
   target_link_libraries(sb-types-tests PRIVATE sb::types gtest_main)
   gtest_discover_tests(sb-types-tests)
 
+  add_executable(sb-thread-pool-empty-tests types/TestThreadPoolEmpty.cpp)
+  target_link_libraries(sb-thread-pool-empty-tests PRIVATE sb::types gtest_main)
+  gtest_discover_tests(sb-thread-pool-empty-tests)
+
   add_executable(sb-meta-tests meta/TestMeta.cpp)
   target_link_libraries(sb-meta-tests PRIVATE sb::meta gtest_main)
   gtest_discover_tests(sb-meta-tests)
@@ -61,6 +65,20 @@ if(ANTIMONY_BUILD_TESTS)
   add_compile_fail_test(empty-buffer EMPTY_BUFFER "Size must be at least 1 byte")
   add_compile_fail_test(small-queue SMALL_QUEUE "the queue is too small for one record")
   add_compile_fail_test(bad-port BAD_PORT "Port needs static void write")
+
+  function(add_lib_compile_fail_test NAME SOURCE DEFINE MESSAGE)
+    set(includes "")
+    foreach(lib types meta container)
+      list(APPEND includes "-I${CMAKE_SOURCE_DIR}/libs/${lib}/include")
+    endforeach()
+    add_test(NAME compile-fail-${NAME}
+      COMMAND ${CMAKE_CXX_COMPILER} -std=c++23 -fsyntax-only ${includes} -D${DEFINE}
+        "${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE}")
+    set_tests_properties(compile-fail-${NAME} PROPERTIES PASS_REGULAR_EXPRESSION "${MESSAGE}")
+  endfunction()
+
+  add_lib_compile_fail_test(ring-of-one container/compile_fail/BadRings.cpp RING_OF_ONE "Capacity must be a power of 2, at least 2")
+  add_lib_compile_fail_test(unsynced-bridge meta/compile_fail/BadBridges.cpp UNSYNCED "one type for each enumerator before Count")
 
   function(add_event_compile_fail_test NAME DEFINE MESSAGE)
     set(includes "")

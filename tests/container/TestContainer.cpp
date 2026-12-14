@@ -9,6 +9,7 @@
 #include <queue>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -303,7 +304,7 @@ struct StallingItem {
   bool stall = false;
   StallingItem() = default;
   StallingItem(int v, bool s = false) : value(v), stall(s) {}
-  StallingItem(const StallingItem& other) : value(other.value) {
+  StallingItem(const StallingItem& other) noexcept : value(other.value) {
     if (other.stall) {
       stalled_copy_started = true;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -323,5 +324,76 @@ TEST(ContainerConcurrentHeapTest, PopWaitsForSlowProducer) {
 
   EXPECT_EQ(heap.pop().value, 1);
   slow.join();
+  EXPECT_EQ(heap.pop().value, 2);
+}
+
+namespace {
+struct ThrowsOnCopy {
+  int value = 0;
+  bool armed = false;
+  ThrowsOnCopy() = default;
+  ThrowsOnCopy(int v, bool a = false) : value(v), armed(a) {}
+  ThrowsOnCopy(const ThrowsOnCopy& other) : value(other.value) {
+    if (other.armed) throw std::runtime_error("copy");
+  }
+  ThrowsOnCopy(ThrowsOnCopy&&) noexcept = default;
+  ThrowsOnCopy& operator=(const ThrowsOnCopy&) = default;
+  ThrowsOnCopy& operator=(ThrowsOnCopy&&) noexcept = default;
+  bool operator<(const ThrowsOnCopy& other) const { return value < other.value; }
+  bool operator>(const ThrowsOnCopy& other) const { return value > other.value; }
+};
+
+struct ThrowsOnConstruct {
+  ThrowsOnConstruct() = default;
+  explicit ThrowsOnConstruct(bool fail) {
+    if (fail) throw std::runtime_error("construct");
+  }
+};
+}  // namespace
+
+TEST(ContainerRingBufferTest, ThrowingCopyLeavesTheQueueUsable) {
+  sb::container::RingBuffer<ThrowsOnCopy, 4> rb;
+  const ThrowsOnCopy bad{1, true};
+  EXPECT_THROW(rb.try_push(bad), std::runtime_error);
+  EXPECT_TRUE(rb.try_push(ThrowsOnCopy{2}));
+  ThrowsOnCopy out;
+  ASSERT_TRUE(rb.try_pop(out));
+  EXPECT_EQ(out.value, 2);
+}
+
+TEST(ContainerSlotMapTest, ThrowingConstructorKeepsTheSlot) {
+  sb::container::SlotMap<ThrowsOnConstruct, 2> sm;
+  for (int i = 0; i < 4; ++i) EXPECT_THROW(sm.emplace(true), std::runtime_error);
+  EXPECT_FALSE(sm.emplace(false).is_null());
+  EXPECT_FALSE(sm.emplace(false).is_null());
+  EXPECT_TRUE(sm.emplace(false).is_null());
+}
+
+TEST(ContainerSlotMapTest, ChildrenOfARemovedParentCanBeReattached) {
+  sb::container::SlotMap<int, 8> sm;
+  auto parent = sm.emplace(0), first = sm.emplace(1), second = sm.emplace(2);
+  auto other = sm.emplace(3), kept = sm.emplace(4);
+  sm.attach(parent, first);
+  sm.attach(parent, second);
+  sm.rem(parent);
+
+  sm.attach(other, kept);
+  sm.attach(other, first);
+  sm.detach(first);
+
+  std::vector<int> children;
+  for (int v : sm.childrenOf(other)) children.push_back(v);
+  EXPECT_EQ(children, std::vector<int>{4});
+}
+
+TEST(ContainerConcurrentHeapTest, ThrowingPushDoesNotUseUpRoom) {
+  sb::container::ConcurrentHeap<ThrowsOnCopy, 2, 2> heap;
+  const ThrowsOnCopy bad{1, true};
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_THROW(heap.try_push(bad), std::runtime_error);
+    EXPECT_THROW(heap.push(bad), std::runtime_error);
+  }
+  EXPECT_TRUE(heap.try_push(ThrowsOnCopy{2}));
+  EXPECT_TRUE(heap.try_push(ThrowsOnCopy{3}));
   EXPECT_EQ(heap.pop().value, 2);
 }

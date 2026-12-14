@@ -12,7 +12,7 @@ A lightweight, pure-`inline` C++23 header-only utility library collection design
 | `sb::meta` | `sb_meta.hpp` | `TypeFinder`, `any_of`, `Mapping`, `match`, `if_get`, `TypeBridge`, `SparseBridge` |
 | `sb::container` | `sb_container.hpp` | `Bound`, `RingBuffer` (MPMC), `SlotMap`, `FibonacciHeap`, `ConcurrentHeap` |
 | `sb::logger` | `sb_logger.hpp` | `Logger`, `Sink` (`Console`/`File`/`Serial`, `Text`/`Binary` + `""_d`, `Direct`/`Buffered`/`Async`), `NullSink` |
-| `sb::event` | `sb_event.hpp` | `Listen`, `Listener`, `Notifier`, POSIX `SignalManager` |
+| `sb::event` | `sb_event.hpp` | `Listen`, `Listening`, `Bus`, `Notify`, POSIX `SignalManager` |
 | Everything | `antimony.hpp` | All five libraries in a single self-contained header |
 
 All single headers are **self-contained** and use per-component `#ifndef` include guards, so you can drop in just the header you want—or mix multiple single headers together—without duplicate-definition errors.

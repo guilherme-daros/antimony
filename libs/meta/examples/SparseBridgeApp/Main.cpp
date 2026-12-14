@@ -43,7 +43,8 @@ int main() {
 
   // Create a variant from an enum tag
   auto ping = msg::Bridge::from_enum(msg::Msg::Ping);
-  sb::meta::if_get<msg::Ping>(ping, [](const msg::Ping&) { 
+  if (!ping) return 1;  // empty for a tag that is not mapped
+  sb::meta::if_get<msg::Ping>(*ping, [](const msg::Ping&) { 
       std::cout << "Confirmed Ping via if_get\n"; 
   });
 

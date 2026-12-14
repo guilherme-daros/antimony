@@ -24,17 +24,18 @@ class ConcurrentHeap {
   // Blocks while HeapCapacity items are waiting to be popped.
   void push(const T& value) {
     space_.acquire();
+    Room room{&space_};
     while (!staging_.try_push(value)) std::this_thread::yield();
+    room.taken = nullptr;
     items_.release();
   }
 
   // Returns false if the heap or the staging buffer is full.
   bool try_push(const T& value) {
     if (!space_.try_acquire()) return false;
-    if (!staging_.try_push(value)) {
-      space_.release();
-      return false;
-    }
+    Room room{&space_};
+    if (!staging_.try_push(value)) return false;
+    room.taken = nullptr;
     items_.release();
     return true;
   }
@@ -50,6 +51,14 @@ class ConcurrentHeap {
   }
 
  private:
+  // Gives the room back if the value does not get in, including when copying it throws.
+  struct Room {
+    std::counting_semaphore<static_cast<std::ptrdiff_t>(HeapCapacity)>* taken;
+    ~Room() {
+      if (taken != nullptr) taken->release();
+    }
+  };
+
   // The caller holds one permit of items_, so an item is in the heap or on its way through staging.
   T take() {
     std::lock_guard lk(consumer_mtx_);

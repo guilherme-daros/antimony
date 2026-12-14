@@ -34,7 +34,7 @@ struct Packet {
 
   operator int() { return header; }
 
-  Packet(const Packet& other) : header(other.header) {}
+  Packet(const Packet& other) noexcept : header(other.header) {}
   Packet& operator=(const Packet&) = default;
 };
 

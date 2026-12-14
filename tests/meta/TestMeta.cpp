@@ -107,12 +107,16 @@ TEST(MetaTypeBridgeTest, DenseRoundTripAndSyncConcept) {
   auto v1 = Bridge::from_enum(DenseKind::Beta);
   auto v2 = Bridge::from_enum(DenseKind::Gamma);
 
-  EXPECT_EQ(Bridge::to_enum(v0), DenseKind::Alpha);
-  EXPECT_EQ(Bridge::to_enum(v1), DenseKind::Beta);
-  EXPECT_EQ(Bridge::to_enum(v2), DenseKind::Gamma);
-  EXPECT_TRUE(std::holds_alternative<Alpha>(v0));
-  EXPECT_TRUE(std::holds_alternative<Beta>(v1));
-  EXPECT_TRUE(std::holds_alternative<Gamma>(v2));
+  ASSERT_TRUE(v0 && v1 && v2);
+  EXPECT_FALSE(Bridge::from_enum(DenseKind::Count).has_value());
+  EXPECT_FALSE(Bridge::from_enum(static_cast<DenseKind>(1234)).has_value());
+
+  EXPECT_EQ(Bridge::to_enum(*v0), DenseKind::Alpha);
+  EXPECT_EQ(Bridge::to_enum(*v1), DenseKind::Beta);
+  EXPECT_EQ(Bridge::to_enum(*v2), DenseKind::Gamma);
+  EXPECT_TRUE(std::holds_alternative<Alpha>(*v0));
+  EXPECT_TRUE(std::holds_alternative<Beta>(*v1));
+  EXPECT_TRUE(std::holds_alternative<Gamma>(*v2));
 }
 
 TEST(MetaSparseBridgeTest, SparseRoundTripMakeAndMacro) {
@@ -128,8 +132,11 @@ TEST(MetaSparseBridgeTest, SparseRoundTripMakeAndMacro) {
   EXPECT_EQ(std::get<PingMsg>(v_ping).seq, 7);
 
   auto v_bye = sparse_ns::from_enum(SparseCode::Bye);
-  EXPECT_EQ(sparse_ns::to_enum(v_bye), SparseCode::Bye);
-  EXPECT_EQ(std::get<ByeMsg>(v_bye).reason, "done");
+  ASSERT_TRUE(v_bye.has_value());
+  EXPECT_EQ(sparse_ns::to_enum(*v_bye), SparseCode::Bye);
+  EXPECT_EQ(std::get<ByeMsg>(*v_bye).reason, "done");
+
+  EXPECT_FALSE(Bridge::from_enum(static_cast<SparseCode>(1234)).has_value());
 
   auto v_pong = sparse_ns::make<PongMsg>();
   EXPECT_EQ(sparse_ns::to_enum(v_pong), SparseCode::Pong);
